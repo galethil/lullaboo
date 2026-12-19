@@ -472,6 +472,201 @@ export const shush: Generator = (sr, total) => {
   )
 }
 
+/** Feedback echoes with a darkening loop, like sound travelling far under water. Returns only the echoes. */
+function echoes(src: Float32Array, sr: number, delaysSeconds: number[], feedback = 0.55) {
+  const wet = new Float32Array(src.length)
+  for (const d of delaysSeconds) {
+    const D = Math.floor(d * sr)
+    const y = new Float32Array(src.length)
+    let lp = 0
+    for (let i = 0; i < src.length; i++) {
+      lp += 0.15 * ((i >= D ? y[i - D] : 0) - lp)
+      y[i] = src[i] + feedback * lp
+      wet[i] += (y[i] - src[i]) / delaysSeconds.length
+    }
+  }
+  return wet
+}
+
+/**
+ * Whale song: long, gliding moans and rising "whoops" over a deep sea hush.
+ * Layers: `sea` (underwater bed) and `song` (the calls, with echoes).
+ */
+export const whaleSong: Generator = (sr, total) => {
+  const call = new Float32Array(total)
+  let t = Math.floor(sr * (0.5 + Math.random() * 2))
+  while (t < total) {
+    const dur = 2.2 + Math.random() * 3.8
+    const n = Math.floor(dur * sr)
+    const whoop = Math.random() < 0.35
+    const f0 = whoop ? 150 + Math.random() * 110 : 220 + Math.random() * 240
+    const f1 = whoop ? f0 * (1.8 + Math.random() * 0.8) : f0 * (0.45 + Math.random() * 0.35)
+    const arch = (Math.random() - 0.3) * 0.35
+    const amp = 0.5 + Math.random() * 0.5
+    const vibRate = 3 + Math.random() * 4
+    const vibDepth = 0.004 + Math.random() * 0.01
+    let phase = 0
+    for (let k = 0; k < n && t + k < total; k++) {
+      const u = k / n
+      const glide = whoop ? Math.pow(u, 0.6) : u * u * (3 - 2 * u)
+      const f =
+        (f0 + (f1 - f0) * glide) *
+        (1 + arch * Math.sin(Math.PI * u)) *
+        (1 + vibDepth * Math.sin((2 * Math.PI * vibRate * k) / sr))
+      phase += (2 * Math.PI * f) / sr
+      const env = Math.pow(Math.sin(Math.PI * u), 1.5)
+      call[t + k] +=
+        (Math.sin(phase) + 0.45 * Math.sin(2 * phase) + 0.2 * Math.sin(3 * phase) + 0.08 * Math.sin(4 * phase)) *
+        env *
+        amp
+    }
+    t += n + Math.floor(sr * (1.5 + Math.random() * 6))
+  }
+  const dry = onePoleLowpass(call, sr, 1500)
+  const swell = onePoleLowpass(wander(sr, total, 0.1), sr, 0.2)
+
+  return perChannelLayers((ch) => {
+    const wet = echoes(dry, sr, ch === 0 ? [0.37, 0.71] : [0.43, 0.83])
+    const song = new Float32Array(total)
+    const deep = onePoleLowpass(brownChannel(total), sr, 250)
+    const hush = onePoleLowpass(pinkChannel(total), sr, 900)
+    const sea = new Float32Array(total)
+    for (let i = 0; i < total; i++) {
+      song[i] = (dry[i] * 0.7 + wet[i] * 0.9) * 0.18
+      sea[i] = deep[i] * (0.6 + 0.4 * swell[i]) + hush[i] * 0.015
+    }
+    return { sea, song }
+  })
+}
+
+/**
+ * Babbling brook: water rushing over stones, full of little bubbles.
+ * Layers: `flow` (the rushing water) and `babble` (bubbles and burbles).
+ */
+export const stream: Generator = (sr, total) => {
+  const activity = onePoleLowpass(wander(sr, total, 1.5), sr, 2)
+  return perChannelLayers(() => {
+    const src = pinkChannel(total)
+    const rumble = onePoleLowpass(brownChannel(total), sr, 300)
+    const jitter = wander(sr, total, 25)
+    const flow = new Float32Array(total)
+    const babble = new Float32Array(total)
+    const bubbles: Bubble[] = []
+    let low = 0
+    let band = 0
+    for (let i = 0; i < total; i++) {
+      // Flow: pink noise through a band-pass whose centre jitters quickly.
+      const f = 2 * Math.sin((Math.PI * (500 + jitter[i] * 1400)) / sr)
+      low += f * band
+      const high = src[i] - low - 0.5 * band
+      band += f * high
+      flow[i] = band * 0.5 + rumble[i] * 0.8
+
+      // Babble: small bubbles, each a short sine whose pitch rises as it pops.
+      if (bubbles.length < 40 && Math.random() < (40 + 140 * activity[i]) / sr) {
+        const r = Math.random()
+        bubbles.push({
+          phase: 0,
+          freq: 300 + Math.pow(Math.random(), 2) * 1500,
+          amp: (0.3 + 0.7 * Math.random()) * 0.5,
+          decay: Math.exp(-1 / (sr * (0.008 + r * 0.03))),
+          chirp: 1 + (3 + Math.random() * 9) / sr,
+        })
+      }
+      let b = 0
+      for (let k = bubbles.length - 1; k >= 0; k--) {
+        const bub = bubbles[k]
+        bub.phase += (2 * Math.PI * bub.freq) / sr
+        bub.freq *= bub.chirp
+        bub.amp *= bub.decay
+        b += Math.sin(bub.phase) * bub.amp
+        if (bub.amp < 3e-3) {
+          bubbles[k] = bubbles[bubbles.length - 1]
+          bubbles.pop()
+        }
+      }
+      babble[i] = b
+    }
+    return { flow, babble }
+  })
+}
+
+interface Cricket {
+  freq: number
+  pulseHz: number
+  pulses: number
+  periodSeconds: number
+  amp: number
+  /** -1 (left) .. 1 (right). */
+  pan: number
+}
+
+/** One cricket: chirps of a few short pulses, with the odd rest. Mono. */
+function cricketTrack(sr: number, total: number, c: Cricket) {
+  const out = new Float32Array(total)
+  const pulseStep = Math.floor(sr / c.pulseHz)
+  const pulseLen = Math.floor(pulseStep * 0.6)
+  const rests = wander(sr, total, 0.08)
+  const w = (2 * Math.PI * c.freq) / sr
+  let t = Math.floor(Math.random() * c.periodSeconds * sr)
+  while (t < total) {
+    const level = c.amp * Math.min(1, Math.max(0, (rests[t] - 0.25) / 0.2))
+    if (level > 0) {
+      for (let p = 0; p < c.pulses; p++) {
+        const start = t + p * pulseStep
+        for (let k = 0; k < pulseLen && start + k < total; k++) {
+          const env = Math.pow(Math.sin((Math.PI * k) / pulseLen), 2)
+          out[start + k] += Math.sin(w * (start + k)) * env * level
+        }
+      }
+    }
+    t += Math.floor(c.periodSeconds * sr * (0.92 + Math.random() * 0.16))
+  }
+  return out
+}
+
+/**
+ * Summer night: a few crickets close by, a chorus further away, a soft breeze.
+ * Layers: `air` (breeze), `near` (close crickets) and `chorus` (distant crickets).
+ */
+export const summerNight: Generator = (sr, total) => {
+  const make = (count: number, amp: number): [Float32Array, number][] =>
+    Array.from({ length: count }, () => {
+      const c: Cricket = {
+        freq: 3600 + Math.random() * 1200,
+        pulseHz: 24 + Math.random() * 12,
+        pulses: 3 + Math.floor(Math.random() * 3),
+        periodSeconds: 0.45 + Math.random() * 0.65,
+        amp: amp * (0.6 + Math.random() * 0.4),
+        pan: Math.random() * 2 - 1,
+      }
+      return [cricketTrack(sr, total, c), c.pan]
+    })
+  const near = make(3, 1)
+  const chorus = make(10, 0.4)
+  const breeze = onePoleLowpass(wander(sr, total, 0.3), sr, 0.5)
+
+  /** Sum crickets into one channel with equal-power panning. */
+  const mix = (tracks: [Float32Array, number][], ch: number) => {
+    const out = new Float32Array(total)
+    for (const [track, pan] of tracks) {
+      const g = ch === 0 ? Math.cos(((pan + 1) * Math.PI) / 4) : Math.sin(((pan + 1) * Math.PI) / 4)
+      for (let i = 0; i < total; i++) out[i] += track[i] * g
+    }
+    return out
+  }
+
+  return perChannelLayers((ch) => {
+    const leaves = onePoleLowpass(pinkChannel(total), sr, 700)
+    const air = new Float32Array(total)
+    for (let i = 0; i < total; i++) air[i] = leaves[i] * (0.3 + 0.7 * breeze[i]) * 0.5
+    const nearCh = mix(near, ch)
+    const chorusCh = onePoleLowpass(mix(chorus, ch), sr, 2500)
+    for (let i = 0; i < total; i++) chorusCh[i] *= 1.2 // makes up for the distance lowpass
+    return { air, near: nearCh, chorus: chorusCh }
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------

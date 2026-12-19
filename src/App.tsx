@@ -1,10 +1,10 @@
 import { Sparkles } from 'lucide-react'
 import { engine, tweaksFor } from './audio/engine'
-import { SOUNDS, SOUNDS_BY_ID } from './audio/sounds'
+import { SOUNDS_BY_ID } from './audio/sounds'
 import { NightSky } from './components/NightSky'
 import { NowPlaying } from './components/NowPlaying'
 import { SoundControls } from './components/SoundControls'
-import { SoundTile } from './components/SoundTile'
+import { SoundGrid } from './components/SoundGrid'
 import { TimerPicker } from './components/TimerPicker'
 import { useEngine } from './hooks/useEngine'
 import { useNow } from './hooks/useNow'
@@ -42,22 +42,10 @@ export default function App() {
           onStopNow={() => engine.stopNow()}
           onPlay={() => engine.replay()}
           onAutostartChange={(on) => engine.setAutostart(on)}
+          onToggleFavorite={(id) => engine.toggleFavorite(id)}
         />
 
-        <section aria-label="Sounds" className="grid grid-cols-3 gap-3">
-          {SOUNDS.map((sound, i) => (
-            <SoundTile
-              key={sound.id}
-              index={i}
-              sound={sound}
-              active={activeSound?.id === sound.id}
-              lastUsed={!activeSound && state.lastSoundId === sound.id}
-              fading={state.status === 'fading'}
-              loading={state.loadingId === sound.id}
-              onSelect={() => void engine.play(sound.id)}
-            />
-          ))}
-        </section>
+        <SoundGrid state={state} activeSound={activeSound} onSelect={(id) => void engine.play(id)} />
 
         <TimerPicker value={state.timerMinutes} onChange={(m) => engine.setTimerMinutes(m)} />
         <SoundControls

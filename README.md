@@ -1,21 +1,25 @@
 # Lullaboo 🌙
 
-A one-screen PWA for parents that plays soothing sleep sounds for kids. There are 12 sounds in four rows:
+A one-screen PWA for parents that plays soothing sleep sounds for kids. There are 15 sounds in five rows:
 
 - **Noise:** white, pink, brown
 - **Ocean:** rolling waves; *Murmur* (deep waves with a murmuring bed and pebbles rustling in the backwash); *Shore* (waves splashing onto sand with fizzing foam)
 - **Weather & home:** rain, wind, fan
 - **Comfort:** heartbeat, shush, fireplace
+- **Nature:** *Whales* (whale song with underwater echoes over a deep sea hush); *Stream* (a babbling brook); *Night* (summer-night crickets and a soft breeze)
+
+The first three rows show by default; **Show more** reveals the rest.
 
 - **Fully offline, no backend.** Every sound is synthesised on the device with the Web Audio API into a seamless loop, so the app ships no audio files. A service worker precaches the app shell.
 - **Sleep timer** (15 min – 3 h). When it runs out, the sound fades away over the last 2 minutes. The fade is scheduled on the audio clock, so it stays on time even when the browser throttles background tabs.
 - **Fade out**: lowers the volume continuously to silence over 15 s.
 - **Stop now**: stops at once (with a 0.2 s ramp so it doesn't click).
 - Tap another sound to crossfade to it. Tap the active sound while it's fading to bring it back.
+- **Favorites**: the heart button next to *Stop now* favorites the selected sound (the one playing, or the one *Play* will start). Favorites move to the top of the grid, newest first, and every other sound shifts one place down. Tap the heart again to send a sound back to its usual place. Favorite tiles show a small heart.
 - **Sound controls**: the bottom card has two sliders that shape the current sound while it plays (or, when idle, the sound *Play* will start). Each sound has its own pair, for example *Murmur* (murmur level, with the waves unchanged) and *Waves* (deep ↔ bright) for Murmur, *Tempo* and *Whoosh* for Heartbeat, or *Speed* and *Motor hum* for Fan. *Reset* puts them back to the defaults. There's no volume slider: sounds play at a normal level, and you set loudness with the device volume.
 - **Autostart on startup** (the *Autostart* checkbox in the top card): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved timer and sound settings. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
 - **Play**: when nothing is playing, the *Fade out* button becomes *Play*. It replays the last-used sound with the saved timer and sound settings. The last-used sound tile has a thin border.
-- The last-used settings (sound, timer) are saved in `localStorage` as one record, `lullaboo:lastUsed`. The sound-control sliders are saved per sound in `lullaboo:tweaks`. Both sit alongside the autostart setting (`lullaboo:autostart`) and the last-used time (`lullaboo:lastActive`). Settings saved under the older individual keys are migrated automatically.
+- The last-used settings (sound, timer) are saved in `localStorage` as one record, `lullaboo:lastUsed`. The sound-control sliders are saved per sound in `lullaboo:tweaks`, and favorites in `lullaboo:favorites`. Both sit alongside the autostart setting (`lullaboo:autostart`) and the last-used time (`lullaboo:lastActive`). Settings saved under the older individual keys are migrated automatically.
 
 ## Stack
 
@@ -41,7 +45,7 @@ src/
   audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, live sound controls
   audio/autostart.ts    last-used tracking and autostart after 10+ min away
   audio/keepAlive.ts    silent <audio> loop that keeps playback alive in the background
-  components/           NightSky, NowPlaying, SoundTile, TimerPicker, SoundControls
+  components/           NightSky, NowPlaying, SoundGrid, SoundTile, TimerPicker, SoundControls
   App.tsx               the single screen
 ```
 

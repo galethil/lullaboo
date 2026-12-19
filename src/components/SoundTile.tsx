@@ -1,5 +1,5 @@
-import { LoaderCircle } from 'lucide-react'
-import type { CSSProperties } from 'react'
+import { Heart, LoaderCircle } from 'lucide-react'
+import { useState, type CSSProperties } from 'react'
 import type { SoundDef } from '../audio/sounds'
 
 interface Props {
@@ -9,11 +9,15 @@ interface Props {
   lastUsed: boolean
   fading: boolean
   loading: boolean
+  favorite: boolean
   index: number
   onSelect: () => void
 }
 
-export function SoundTile({ sound, active, lastUsed, fading, loading, index, onSelect }: Props) {
+export function SoundTile({ sound, active, lastUsed, fading, loading, favorite, index, onSelect }: Props) {
+  // Play the entrance animation once. Without this, Chrome replays it whenever
+  // React moves the tile in the DOM (e.g. a favorite jumping to the top).
+  const [entered, setEntered] = useState(false)
   const [c1, c2] = sound.colors
   const Icon = sound.icon
   const style = {
@@ -27,9 +31,12 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, index, onS
       type="button"
       onClick={onSelect}
       aria-pressed={active}
-      aria-label={`${sound.name}${active ? ' (playing)' : lastUsed ? ' (last used)' : ''}`}
+      aria-label={`${sound.name}${favorite ? ' (favorite)' : ''}${active ? ' (playing)' : lastUsed ? ' (last used)' : ''}`}
       style={style}
-      className="group animate-fade-in relative rounded-[1.75rem] p-px text-left transition-transform duration-300 active:scale-95"
+      onAnimationEnd={(e) => e.target === e.currentTarget && setEntered(true)}
+      className={`group relative rounded-[1.75rem] p-px text-left transition-transform duration-300 active:scale-95 ${
+        entered ? '' : 'animate-fade-in'
+      }`}
     >
       {/* Gradient border + glow when active */}
       <span
@@ -54,6 +61,14 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, index, onS
             : undefined
         }
       >
+        {favorite && (
+          <Heart
+            aria-hidden
+            className="absolute top-2.5 right-2.5 z-10 h-3.5 w-3.5 fill-pink-300 text-pink-300"
+            strokeWidth={2.4}
+          />
+        )}
+
         {/* soft inner tint */}
         <span
           className={`absolute inset-0 transition-opacity duration-700 ${active ? 'opacity-30' : 'opacity-0 group-hover:opacity-10'}`}

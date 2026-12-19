@@ -2,11 +2,14 @@ import {
   AudioLines,
   AudioWaveform,
   Baby,
+  Droplets,
   CloudRain,
   Fan,
+  Fish,
   Flame,
   HeartPulse,
   Mountain,
+  MoonStar,
   Shell,
   TreePalm,
   Waves,
@@ -28,6 +31,9 @@ export type SoundId =
   | 'heartbeat'
   | 'shush'
   | 'fire'
+  | 'whale'
+  | 'stream'
+  | 'night'
 
 /** Live settings of one layer of a sound. */
 export interface LayerMix {
@@ -96,7 +102,7 @@ const wholeCycles = (period: (sr: number) => number, approxSeconds: number) => (
   return p * Math.max(1, Math.round((sr * approxSeconds) / p))
 }
 
-// Grid order (3 per row): noises · oceans · weather & home · comfort
+// Grid order (3 per row): noises · oceans · weather & home · comfort · nature
 export const SOUNDS: SoundDef[] = [
   {
     id: 'white',
@@ -253,6 +259,46 @@ export const SOUNDS: SoundDef[] = [
     about: 'Choose a quiet bed of embers or a roaring fire, and how much it crackles and pops.',
     controls: [ctl('Flames', 'Embers', 'Roaring', 0.5), ctl('Crackle', 'Off', 'Lively', 0.5)],
     mix: (a, b) => ({ layers: { roar: { gain: lerp(0.25, 1.75, a) }, crackle: { gain: 2 * b } } }),
+  },
+  {
+    id: 'whale',
+    name: 'Whales',
+    hint: 'Deep sea song',
+    icon: Fish,
+    colors: ['#93c5fd', '#818cf8'],
+    generator: gen.whaleSong,
+    loopSamples: seconds(45),
+    about: 'The deep sea stays calm. Let the whales sing far away or close by, and choose deeper or higher voices.',
+    controls: [ctl('Song', 'Far away', 'Close', 0.5), ctl('Voice', 'Deep', 'High', 0.5)],
+    mix: (a, b) => ({
+      layers: { song: { gain: lerp(0.2, 1.8, a), cutoff: expLerp(500, 20000, a), rate: rateAround(b, 1) } },
+    }),
+  },
+  {
+    id: 'stream',
+    name: 'Stream',
+    hint: 'Babbling brook',
+    icon: Droplets,
+    colors: ['#a7f3d0', '#7dd3fc'],
+    generator: gen.stream,
+    loopSamples: seconds(30),
+    about: 'Set how fast the water flows, and how much it bubbles and babbles over the stones.',
+    controls: [ctl('Flow', 'Trickle', 'Rushing', 0.5), ctl('Babble', 'Calm', 'Bubbly', 0.5)],
+    mix: (a, b) => ({
+      layers: { flow: { gain: lerp(0.2, 1.8, a), cutoff: expLerp(1200, 20000, a) }, babble: { gain: 2 * b } },
+    }),
+  },
+  {
+    id: 'night',
+    name: 'Night',
+    hint: 'Crickets & breeze',
+    icon: MoonStar,
+    colors: ['#d9f99d', '#a5b4fc'],
+    generator: gen.summerNight,
+    loopSamples: seconds(40),
+    about: 'A warm summer night. Choose a few crickets or a whole chorus, and how much breeze moves through the trees.',
+    controls: [ctl('Crickets', 'A few', 'Chorus', 0.5), ctl('Breeze', 'Still', 'Breezy', 0.5)],
+    mix: (a, b) => ({ layers: { chorus: { gain: 2 * a }, air: { gain: lerp(0.15, 1.85, b) } } }),
   },
 ]
 

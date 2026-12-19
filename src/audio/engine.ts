@@ -26,6 +26,8 @@ const LAST_USED_KEY = 'lullaboo:lastUsed'
 const LEGACY_KEYS = { volume: 'lullaboo:volume', timer: 'lullaboo:timer', sound: 'lullaboo:lastSound' }
 /** Sound-control slider positions per sound: { [soundId]: [a, b] }. */
 const TWEAKS_KEY = 'lullaboo:tweaks'
+/** Favorite sounds, most recently added first: SoundId[]. */
+const FAVORITES_KEY = 'lullaboo:favorites'
 
 export interface LastUsed {
   soundId: SoundId | null
@@ -53,6 +55,8 @@ export interface EngineState {
   timerMinutes: number
   /** Sound-control slider positions, per sound. Persisted. */
   tweaks: Tweaks
+  /** Favorite sounds, shown first in the grid, most recently added first. Persisted. */
+  favorites: SoundId[]
   /** Start the last sound automatically when the app opens. Persisted. */
   autostart: boolean
   /** Most recently played sound, used by autostart. Persisted. */
@@ -152,6 +156,16 @@ function loadTweaks(): Tweaks {
   return out
 }
 
+function loadFavorites(): SoundId[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]') as unknown
+    if (!Array.isArray(list)) return []
+    return [...new Set(list.map(asSoundId).filter((id): id is SoundId => id !== null))]
+  } catch {
+    return []
+  }
+}
+
 /** Slider positions for a sound: saved ones, or the sound's defaults. */
 export const tweaksFor = (tweaks: Tweaks, id: SoundId): TweakValues => tweaks[id] ?? defaultTweaks(id)
 
@@ -214,6 +228,7 @@ class SleepEngine {
     timerEndsAt: null,
     timerMinutes: lastUsed.timerMinutes,
     tweaks: loadTweaks(),
+    favorites: loadFavorites(),
     autostart: readNumber(AUTOSTART_KEY, 0) === 1,
     lastSoundId: lastUsed.soundId,
     pendingStart: null,
@@ -272,6 +287,7 @@ class SleepEngine {
       saveLastUsed({ soundId: lastSoundId, timerMinutes })
     }
     if (tweaks !== prev.tweaks) writeValue(TWEAKS_KEY, JSON.stringify(tweaks))
+    if (this.state.favorites !== prev.favorites) writeValue(FAVORITES_KEY, JSON.stringify(this.state.favorites))
     this.listeners.forEach((l) => l())
   }
 
@@ -590,6 +606,12 @@ class SleepEngine {
     const values: TweakValues = [...tweaksFor(this.state.tweaks, id)]
     values[index] = clamp01(value)
     this.updateTweaks(id, values)
+  }
+
+  /** Heart a sound (it moves to the top of the grid) or un-heart it (back to its usual place). */
+  toggleFavorite(id: SoundId) {
+    const { favorites } = this.state
+    this.set({ favorites: favorites.includes(id) ? favorites.filter((f) => f !== id) : [id, ...favorites] })
   }
 
   /** Put a sound's controls back to their defaults. */

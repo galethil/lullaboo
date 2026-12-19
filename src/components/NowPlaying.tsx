@@ -1,7 +1,8 @@
-import { Moon, Play, Square, Sunset } from 'lucide-react'
+import { Heart, Moon, Play, Square, Sunset } from 'lucide-react'
+import { NO_AUTOSTART_ATTR } from '../audio/autostart'
 import type { CSSProperties } from 'react'
 import { MANUAL_FADE_SECONDS, type EngineState } from '../audio/engine'
-import { SOUNDS_BY_ID } from '../audio/sounds'
+import { SOUNDS_BY_ID, type SoundId } from '../audio/sounds'
 import { formatClock } from '../lib/format'
 import { AutostartToggle } from './AutostartToggle'
 
@@ -13,12 +14,13 @@ interface Props {
   /** Replay the last-used sound with the saved settings. */
   onPlay: () => void
   onAutostartChange: (on: boolean) => void
+  onToggleFavorite: (id: SoundId) => void
 }
 
 const R = 46
 const CIRC = 2 * Math.PI * R
 
-export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutostartChange }: Props) {
+export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutostartChange, onToggleFavorite }: Props) {
   const {
     status,
     soundId,
@@ -40,6 +42,9 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
   const last = !active && !pending && lastSoundId ? SOUNDS_BY_ID[lastSoundId] : null
   const [c1, c2] = (shown ?? last)?.colors ?? ['#c4b5fd', '#f9a8d4']
   const Icon = shown?.icon ?? Moon
+  // The heart applies to the selected sound: playing, about to start, or what Play will start.
+  const selected = shown ?? last
+  const favorite = selected ? state.favorites.includes(selected.id) : false
 
   // Ring progress: remaining share of the fade, or of the sleep timer.
   let progress = 0
@@ -143,13 +148,14 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
         </div>
       </div>
 
-      <div className="relative mt-5 grid grid-cols-2 gap-3">
+      <div className="relative mt-5 grid grid-cols-[1fr_1fr_auto] gap-2.5">
         {active ? (
           <button
             type="button"
             onClick={onFadeOut}
+            title={`Fade out over ${MANUAL_FADE_SECONDS} seconds`}
             disabled={fading && !fadeFromTimer}
-            className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl font-extrabold text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
+            className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl px-2 font-extrabold whitespace-nowrap text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
             style={{
               background: 'linear-gradient(120deg, var(--c1), var(--c2))',
               boxShadow: '0 10px 30px -10px var(--c2)',
@@ -163,7 +169,13 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
             )}
             <Sunset className="relative h-5 w-5" strokeWidth={2.4} />
             <span className="relative">
-              {fading && !fadeFromTimer ? 'Fading…' : `Fade out · ${MANUAL_FADE_SECONDS}s`}
+              {fading && !fadeFromTimer ? (
+                'Fading…'
+              ) : (
+                <>
+                  Fade out<span className="hidden min-[440px]:inline"> · {MANUAL_FADE_SECONDS}s</span>
+                </>
+              )}
             </span>
           </button>
         ) : (
@@ -172,7 +184,7 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
             onClick={onPlay}
             disabled={!pending && !last}
             aria-label={pending || last ? `Play ${(pending ?? last)!.name}` : 'Play'}
-            className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl font-extrabold text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
+            className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl px-2 font-extrabold whitespace-nowrap text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
             style={{
               background: 'linear-gradient(120deg, var(--c1), var(--c2))',
               boxShadow: pending || last ? '0 10px 30px -10px var(--c2)' : undefined,
@@ -186,10 +198,33 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
           type="button"
           onClick={onStopNow}
           disabled={!active}
-          className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.07] font-extrabold text-white transition-all duration-300 hover:bg-white/[0.12] active:scale-[0.97] disabled:opacity-35"
+          className="flex h-14 items-center justify-center gap-2 rounded-2xl border px-2 whitespace-nowrap border-white/15 bg-white/[0.07] font-extrabold text-white transition-all duration-300 hover:bg-white/[0.12] active:scale-[0.97] disabled:opacity-35"
         >
           <Square className="h-4 w-4 fill-current" strokeWidth={2.4} />
           Stop now
+        </button>
+        <button
+          type="button"
+          onClick={() => selected && onToggleFavorite(selected.id)}
+          disabled={!selected}
+          aria-pressed={favorite}
+          aria-label={
+            selected
+              ? favorite
+                ? `Remove ${selected.name} from favorites`
+                : `Add ${selected.name} to favorites`
+              : 'Favorite'
+          }
+          title={favorite ? 'Remove from favorites' : 'Add to favorites (moves it to the top)'}
+          {...{ [NO_AUTOSTART_ATTR]: '' }}
+          className="grid h-14 w-12 place-items-center rounded-2xl border border-white/15 bg-white/[0.07] transition-all duration-300 hover:bg-white/[0.12] active:scale-90 disabled:opacity-35"
+        >
+          <Heart
+            className={`h-5 w-5 transition-all duration-300 ${
+              favorite ? 'scale-110 fill-pink-300 text-pink-300 drop-shadow-[0_0_8px_rgba(249,168,212,0.8)]' : 'text-white'
+            }`}
+            strokeWidth={2.4}
+          />
         </button>
       </div>
     </section>
