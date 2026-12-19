@@ -1,6 +1,7 @@
 import { Sparkles } from 'lucide-react'
 import { engine } from './audio/engine'
 import { SOUNDS, SOUNDS_BY_ID } from './audio/sounds'
+import { AutostartToggle } from './components/AutostartToggle'
 import { NightSky } from './components/NightSky'
 import { NowPlaying } from './components/NowPlaying'
 import { SoundTile } from './components/SoundTile'
@@ -30,6 +31,11 @@ export default function App() {
             Lullaboo
           </h1>
           <p className="mt-1.5 text-sm font-semibold text-white/50">Sweet dreams, little one</p>
+          <AutostartToggle
+            checked={state.autostart}
+            lastSoundId={state.lastSoundId}
+            onChange={(on) => engine.setAutostart(on)}
+          />
         </header>
 
         <NowPlaying

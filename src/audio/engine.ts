@@ -12,6 +12,8 @@ const STOP_NOW_SECONDS = 0.2
 
 const VOLUME_KEY = 'lullaboo:volume'
 const TIMER_KEY = 'lullaboo:timer'
+const AUTOSTART_KEY = 'lullaboo:autostart'
+const LAST_SOUND_KEY = 'lullaboo:lastSound'
 
 export type Status = 'idle' | 'playing' | 'fading'
 
@@ -32,6 +34,15 @@ export interface EngineState {
   timerMinutes: number
   /** 0..1, persisted. */
   volume: number
+  /** Start the last sound automatically when the app opens. Persisted. */
+  autostart: boolean
+  /** Most recently played sound, used by autostart. Persisted. */
+  lastSoundId: SoundId | null
+  /**
+   * Autostart wanted to play this sound but the browser blocked audio
+   * without a user gesture; the next tap anywhere starts it.
+   */
+  pendingStart: SoundId | null
 }
 
 interface Voice {
@@ -52,11 +63,20 @@ function readNumber(key: string, fallback: number) {
   }
 }
 
-function writeNumber(key: string, value: number) {
+function writeValue(key: string, value: string | number) {
   try {
     localStorage.setItem(key, String(value))
   } catch {
     /* private mode etc. */
+  }
+}
+
+function readSoundId(key: string): SoundId | null {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw && raw in SOUNDS_BY_ID ? (raw as SoundId) : null
+  } catch {
+    return null
   }
 }
 
@@ -84,6 +104,8 @@ function fadeCurve(from: number, points = 512) {
 
 const volumeToGain = (v: number) => v * v
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
 const nextFrame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
 
@@ -108,6 +130,9 @@ class SleepEngine {
     timerEndsAt: null,
     timerMinutes: readNumber(TIMER_KEY, 45),
     volume: Math.min(1, Math.max(0, readNumber(VOLUME_KEY, 0.6))),
+    autostart: readNumber(AUTOSTART_KEY, 0) === 1,
+    lastSoundId: readSoundId(LAST_SOUND_KEY),
+    pendingStart: null,
   }
 
   constructor() {
@@ -152,15 +177,17 @@ class SleepEngine {
       this.fader = ctx.createGain()
       this.fader.connect(this.master).connect(ctx.destination)
       this.ctx = ctx
-
+    }
+    const ctx = this.ctx
+    if (ctx.state !== 'running') {
       // Unlock trick for older iOS: play a single silent sample inside the gesture.
       const unlock = ctx.createBufferSource()
       unlock.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
       unlock.connect(ctx.destination)
       unlock.start()
+      void ctx.resume().catch(() => {})
     }
-    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
-    return this.ctx
+    return ctx
   }
 
   private getBuffer(ctx: AudioContext, id: SoundId) {
@@ -213,6 +240,7 @@ class SleepEngine {
   async play(id: SoundId) {
     const ctx = this.ensureContext()
     const resuming = this.state.status !== 'playing'
+    if (this.state.pendingStart) this.set({ pendingStart: null })
 
     if (this.voice?.id === id && this.state.status !== 'idle') {
       // Tapping the active sound while it is fading brings it back.
@@ -252,8 +280,10 @@ class SleepEngine {
     if (this.voice) this.releaseVoice(this.voice, SWITCH_SECONDS)
     this.voice = { id, source, gain }
 
+    writeValue(LAST_SOUND_KEY, id)
     this.set({
       soundId: id,
+      lastSoundId: id,
       status: 'playing',
       loadingId: null,
       fadeEndsAt: null,
@@ -262,6 +292,28 @@ class SleepEngine {
     })
     if (resuming) this.armTimer()
     this.updateMediaSession()
+  }
+
+  /**
+   * Start the last-used sound without a user gesture (autostart). If the
+   * browser's autoplay policy blocks audio, remember it as `pendingStart`
+   * so the next tap anywhere starts it.
+   */
+  async autoplay() {
+    const id = this.state.lastSoundId
+    if (!id || this.state.status !== 'idle' || this.state.pendingStart) return
+    const ctx = this.ensureContext()
+    if (ctx.state !== 'running') {
+      await Promise.race([ctx.resume().catch(() => {}), sleep(700)])
+    }
+    if (this.state.status !== 'idle') return // user got there first
+    if (ctx.state === 'running') await this.play(id)
+    else this.set({ pendingStart: id })
+  }
+
+  setAutostart(on: boolean) {
+    writeValue(AUTOSTART_KEY, on ? 1 : 0)
+    this.set({ autostart: on, ...(on ? {} : { pendingStart: null }) })
   }
 
   /** Stop immediately (with a tiny de-click ramp). */
@@ -291,7 +343,7 @@ class SleepEngine {
 
   setVolume(volume: number) {
     const v = Math.min(1, Math.max(0, volume))
-    writeNumber(VOLUME_KEY, v)
+    writeValue(VOLUME_KEY, v)
     if (this.ctx && this.master) {
       this.master.gain.setTargetAtTime(volumeToGain(v), this.ctx.currentTime, 0.05)
     }
@@ -299,7 +351,7 @@ class SleepEngine {
   }
 
   setTimerMinutes(minutes: number) {
-    writeNumber(TIMER_KEY, minutes)
+    writeValue(TIMER_KEY, minutes)
     this.set({ timerMinutes: minutes })
     if (!this.ctx || !this.voice) return
     if (this.state.status === 'playing') {
@@ -388,6 +440,7 @@ class SleepEngine {
 
   private toIdle() {
     this.set({
+      pendingStart: null,
       soundId: null,
       status: 'idle',
       loadingId: null,

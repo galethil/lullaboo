@@ -12,7 +12,8 @@ A one-screen PWA for parents that plays soothing sleep sounds for kids. There ar
 - **Fade out**: lowers the volume continuously to silence over 15 s.
 - **Stop now**: stops at once (with a 0.2 s ramp so it doesn't click).
 - Tap another sound to crossfade to it. Tap the active sound while it's fading to bring it back.
-- Volume and timer choice are saved in `localStorage`.
+- **Autostart on startup** (checkbox at the top): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved volume and timer. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
+- Volume, timer, last sound, the autostart setting and the last-used time are saved in `localStorage`.
 
 ## Stack
 
@@ -36,6 +37,7 @@ src/
   audio/generators.ts   procedural sound synthesis + seamless loop rendering
   audio/sounds.ts       sound catalogue (name, icon, colours, generator)
   audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, volume
+  audio/autostart.ts    last-used tracking and autostart after 10+ min away
   components/           NightSky, NowPlaying, SoundTile, TimerPicker, VolumeControl
   App.tsx               the single screen
 ```

@@ -15,12 +15,16 @@ const R = 46
 const CIRC = 2 * Math.PI * R
 
 export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
-  const { status, soundId, fadeEndsAt, fadeSeconds, fadeFromTimer, timerEndsAt, timerMinutes } = state
+  const { status, soundId, fadeEndsAt, fadeSeconds, fadeFromTimer, timerEndsAt, timerMinutes, pendingStart } =
+    state
   const sound = soundId ? SOUNDS_BY_ID[soundId] : null
   const active = status !== 'idle' && sound
   const fading = status === 'fading'
-  const [c1, c2] = sound?.colors ?? ['#c4b5fd', '#f9a8d4']
-  const Icon = sound?.icon ?? Moon
+  // Autostart was blocked by the browser: invite a tap to begin.
+  const pending = !active && pendingStart ? SOUNDS_BY_ID[pendingStart] : null
+  const shown = active ? sound : pending
+  const [c1, c2] = shown?.colors ?? ['#c4b5fd', '#f9a8d4']
+  const Icon = shown?.icon ?? Moon
 
   // Ring progress: remaining share of the fade, or of the sleep timer.
   let progress = 0
@@ -33,7 +37,10 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
 
   let title = 'Ready to snooze'
   let subtitle = 'Tap a sound below to start'
-  if (active && sound) {
+  if (pending) {
+    title = 'Tap to start'
+    subtitle = `${pending.name} is ready to play`
+  } else if (active && sound) {
     title = sound.name
     if (fading && fadeEndsAt) {
       subtitle = `${fadeFromTimer ? 'Drifting off' : 'Fading out'} · ${formatClock(fadeEndsAt - now)}`
@@ -81,6 +88,15 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
               style={{ opacity: showRing ? 1 : 0 }}
             />
           </svg>
+          {pending && (
+            <>
+              <span className="animate-ripple absolute inset-[10px] rounded-full" style={{ background: 'var(--c2)' }} />
+              <span
+                className="animate-ripple absolute inset-[10px] rounded-full"
+                style={{ background: 'var(--c1)', animationDelay: '1.4s' }}
+              />
+            </>
+          )}
           <div
             className={`absolute inset-[10px] grid place-items-center rounded-full transition-all duration-1000 ${
               active && !fading ? 'animate-breathe' : ''
@@ -88,7 +104,7 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
             style={{
               background: 'radial-gradient(circle at 30% 25%, #fff 0%, var(--c1) 38%, var(--c2) 100%)',
               boxShadow: active ? '0 0 40px -6px var(--c2)' : '0 0 24px -10px var(--c2)',
-              opacity: fading ? 0.35 + 0.65 * progress : active ? 1 : 0.75,
+              opacity: fading ? 0.35 + 0.65 * progress : active || pending ? 1 : 0.75,
             }}
           >
             <Icon className="h-7 w-7 text-night-900/80" strokeWidth={2.2} />
@@ -97,7 +113,7 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
 
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-bold tracking-[0.18em] text-white/45 uppercase">
-            {active ? (fading ? 'Winding down' : 'Now playing') : 'Lullaboo'}
+            {active ? (fading ? 'Winding down' : 'Now playing') : pending ? 'Autostart' : 'Lullaboo'}
           </p>
           <h2 className="truncate text-2xl font-black tracking-tight">{title}</h2>
           <p className="mt-0.5 text-sm font-semibold text-white/60 tabular-nums">{subtitle}</p>
