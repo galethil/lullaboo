@@ -1,29 +1,44 @@
-import { Moon, Square, Sunset } from 'lucide-react'
+import { Moon, Play, Square, Sunset } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { MANUAL_FADE_SECONDS, type EngineState } from '../audio/engine'
 import { SOUNDS_BY_ID } from '../audio/sounds'
 import { formatClock } from '../lib/format'
+import { AutostartToggle } from './AutostartToggle'
 
 interface Props {
   state: EngineState
   now: number
   onFadeOut: () => void
   onStopNow: () => void
+  /** Replay the last-used sound with the saved settings. */
+  onPlay: () => void
+  onAutostartChange: (on: boolean) => void
 }
 
 const R = 46
 const CIRC = 2 * Math.PI * R
 
-export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
-  const { status, soundId, fadeEndsAt, fadeSeconds, fadeFromTimer, timerEndsAt, timerMinutes, pendingStart } =
-    state
+export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutostartChange }: Props) {
+  const {
+    status,
+    soundId,
+    fadeEndsAt,
+    fadeSeconds,
+    fadeFromTimer,
+    timerEndsAt,
+    timerMinutes,
+    pendingStart,
+    lastSoundId,
+  } = state
   const sound = soundId ? SOUNDS_BY_ID[soundId] : null
   const active = status !== 'idle' && sound
   const fading = status === 'fading'
   // Autostart was blocked by the browser: invite a tap to begin.
   const pending = !active && pendingStart ? SOUNDS_BY_ID[pendingStart] : null
   const shown = active ? sound : pending
-  const [c1, c2] = shown?.colors ?? ['#c4b5fd', '#f9a8d4']
+  // When idle, tint the card with the last-used sound that "Play" will start.
+  const last = !active && !pending && lastSoundId ? SOUNDS_BY_ID[lastSoundId] : null
+  const [c1, c2] = (shown ?? last)?.colors ?? ['#c4b5fd', '#f9a8d4']
   const Icon = shown?.icon ?? Moon
 
   // Ring progress: remaining share of the fade, or of the sleep timer.
@@ -36,7 +51,7 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
   const showRing = Boolean(active && (fading || timerEndsAt))
 
   let title = 'Ready to snooze'
-  let subtitle = 'Tap a sound below to start'
+  let subtitle = last ? `Press play for ${last.name}` : 'Tap a sound below to start'
   if (pending) {
     title = 'Tap to start'
     subtitle = `${pending.name} is ready to play`
@@ -112,9 +127,16 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
         </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold tracking-[0.18em] text-white/45 uppercase">
-            {active ? (fading ? 'Winding down' : 'Now playing') : pending ? 'Autostart' : 'Lullaboo'}
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-[11px] font-bold tracking-[0.18em] text-white/45 uppercase">
+              {active ? (fading ? 'Fading' : 'Now playing') : pending ? 'Ready' : 'Lullaboo'}
+            </p>
+            <AutostartToggle
+              checked={state.autostart}
+              lastSoundId={state.lastSoundId}
+              onChange={onAutostartChange}
+            />
+          </div>
           <h2 className="truncate text-2xl font-black tracking-tight">{title}</h2>
           <p className="mt-0.5 text-sm font-semibold text-white/60 tabular-nums">{subtitle}</p>
           {active && <Equalizer paused={fading} />}
@@ -122,27 +144,44 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
       </div>
 
       <div className="relative mt-5 grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={onFadeOut}
-          disabled={!active || (fading && !fadeFromTimer)}
-          className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl font-extrabold text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
-          style={{
-            background: 'linear-gradient(120deg, var(--c1), var(--c2))',
-            boxShadow: active ? '0 10px 30px -10px var(--c2)' : undefined,
-          }}
-        >
-          {fading && !fadeFromTimer && (
-            <span
-              className="absolute inset-y-0 right-0 bg-night-900/25 transition-[width] duration-300 ease-linear"
-              style={{ width: `${(1 - progress) * 100}%` }}
-            />
-          )}
-          <Sunset className="relative h-5 w-5" strokeWidth={2.4} />
-          <span className="relative">
-            {fading && !fadeFromTimer ? 'Fading…' : `Fade out · ${MANUAL_FADE_SECONDS}s`}
-          </span>
-        </button>
+        {active ? (
+          <button
+            type="button"
+            onClick={onFadeOut}
+            disabled={fading && !fadeFromTimer}
+            className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl font-extrabold text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
+            style={{
+              background: 'linear-gradient(120deg, var(--c1), var(--c2))',
+              boxShadow: '0 10px 30px -10px var(--c2)',
+            }}
+          >
+            {fading && !fadeFromTimer && (
+              <span
+                className="absolute inset-y-0 right-0 bg-night-900/25 transition-[width] duration-300 ease-linear"
+                style={{ width: `${(1 - progress) * 100}%` }}
+              />
+            )}
+            <Sunset className="relative h-5 w-5" strokeWidth={2.4} />
+            <span className="relative">
+              {fading && !fadeFromTimer ? 'Fading…' : `Fade out · ${MANUAL_FADE_SECONDS}s`}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onPlay}
+            disabled={!pending && !last}
+            aria-label={pending || last ? `Play ${(pending ?? last)!.name}` : 'Play'}
+            className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl font-extrabold text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
+            style={{
+              background: 'linear-gradient(120deg, var(--c1), var(--c2))',
+              boxShadow: pending || last ? '0 10px 30px -10px var(--c2)' : undefined,
+            }}
+          >
+            <Play className="h-5 w-5 fill-current" strokeWidth={2.4} />
+            Play
+          </button>
+        )}
         <button
           type="button"
           onClick={onStopNow}

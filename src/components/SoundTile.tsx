@@ -5,13 +5,15 @@ import type { SoundDef } from '../audio/sounds'
 interface Props {
   sound: SoundDef
   active: boolean
+  /** Last-used sound (shown with a thin border while nothing is playing). */
+  lastUsed: boolean
   fading: boolean
   loading: boolean
   index: number
   onSelect: () => void
 }
 
-export function SoundTile({ sound, active, fading, loading, index, onSelect }: Props) {
+export function SoundTile({ sound, active, lastUsed, fading, loading, index, onSelect }: Props) {
   const [c1, c2] = sound.colors
   const Icon = sound.icon
   const style = {
@@ -25,7 +27,7 @@ export function SoundTile({ sound, active, fading, loading, index, onSelect }: P
       type="button"
       onClick={onSelect}
       aria-pressed={active}
-      aria-label={`${sound.name}${active ? ' (playing)' : ''}`}
+      aria-label={`${sound.name}${active ? ' (playing)' : lastUsed ? ' (last used)' : ''}`}
       style={style}
       className="group animate-fade-in relative rounded-[1.75rem] p-px text-left transition-transform duration-300 active:scale-95"
     >
@@ -43,6 +45,14 @@ export function SoundTile({ sound, active, fading, loading, index, onSelect }: P
         className={`relative flex aspect-[4/5] flex-col items-center justify-center gap-2.5 overflow-hidden rounded-[calc(1.75rem-1px)] px-2 transition-colors duration-500 ${
           active ? 'bg-night-900/85' : 'glass group-hover:bg-white/10'
         }`}
+        style={
+          lastUsed
+            ? {
+                outline: '1.5px solid color-mix(in srgb, var(--c2) 75%, transparent)',
+                outlineOffset: '-1.5px',
+              }
+            : undefined
+        }
       >
         {/* soft inner tint */}
         <span

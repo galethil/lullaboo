@@ -1,7 +1,6 @@
 import { Sparkles } from 'lucide-react'
 import { engine } from './audio/engine'
 import { SOUNDS, SOUNDS_BY_ID } from './audio/sounds'
-import { AutostartToggle } from './components/AutostartToggle'
 import { NightSky } from './components/NightSky'
 import { NowPlaying } from './components/NowPlaying'
 import { SoundTile } from './components/SoundTile'
@@ -31,11 +30,6 @@ export default function App() {
             Lullaboo
           </h1>
           <p className="mt-1.5 text-sm font-semibold text-white/50">Sweet dreams, little one</p>
-          <AutostartToggle
-            checked={state.autostart}
-            lastSoundId={state.lastSoundId}
-            onChange={(on) => engine.setAutostart(on)}
-          />
         </header>
 
         <NowPlaying
@@ -43,6 +37,8 @@ export default function App() {
           now={now}
           onFadeOut={() => engine.fadeOut()}
           onStopNow={() => engine.stopNow()}
+          onPlay={() => engine.replay()}
+          onAutostartChange={(on) => engine.setAutostart(on)}
         />
 
         <section aria-label="Sounds" className="grid grid-cols-3 gap-3">
@@ -52,6 +48,7 @@ export default function App() {
               index={i}
               sound={sound}
               active={activeSound?.id === sound.id}
+              lastUsed={!activeSound && state.lastSoundId === sound.id}
               fading={state.status === 'fading'}
               loading={state.loadingId === sound.id}
               onSelect={() => void engine.play(sound.id)}

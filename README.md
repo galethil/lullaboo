@@ -12,8 +12,9 @@ A one-screen PWA for parents that plays soothing sleep sounds for kids. There ar
 - **Fade out**: lowers the volume continuously to silence over 15 s.
 - **Stop now**: stops at once (with a 0.2 s ramp so it doesn't click).
 - Tap another sound to crossfade to it. Tap the active sound while it's fading to bring it back.
-- **Autostart on startup** (checkbox at the top): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved volume and timer. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
-- Volume, timer, last sound, the autostart setting and the last-used time are saved in `localStorage`.
+- **Autostart on startup** (the *Autostart* checkbox in the top card): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved volume and timer. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
+- **Play**: when nothing is playing, the *Fade out* button becomes *Play*. It replays the last-used sound with the saved timer and volume. The last-used sound tile has a thin border.
+- The last-used settings (sound, timer, volume) are saved in `localStorage` as one record, `lullaboo:lastUsed`, alongside the autostart setting (`lullaboo:autostart`) and the last-used time (`lullaboo:lastActive`). Settings saved under the older individual keys are migrated automatically.
 
 ## Stack
 

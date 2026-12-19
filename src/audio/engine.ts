@@ -10,10 +10,17 @@ const SWITCH_SECONDS = 1.5
 /** Short ramp used by "Stop now" so it doesn't click. */
 const STOP_NOW_SECONDS = 0.2
 
-const VOLUME_KEY = 'lullaboo:volume'
-const TIMER_KEY = 'lullaboo:timer'
 const AUTOSTART_KEY = 'lullaboo:autostart'
-const LAST_SOUND_KEY = 'lullaboo:lastSound'
+/** Last-used settings: sound, timer and volume, stored as one JSON record. */
+const LAST_USED_KEY = 'lullaboo:lastUsed'
+/** Pre-1.x individual keys, migrated into LAST_USED_KEY on first load. */
+const LEGACY_KEYS = { volume: 'lullaboo:volume', timer: 'lullaboo:timer', sound: 'lullaboo:lastSound' }
+
+export interface LastUsed {
+  soundId: SoundId | null
+  timerMinutes: number
+  volume: number
+}
 
 export type Status = 'idle' | 'playing' | 'fading'
 
@@ -71,14 +78,42 @@ function writeValue(key: string, value: string | number) {
   }
 }
 
-function readSoundId(key: string): SoundId | null {
+const asSoundId = (v: unknown): SoundId | null =>
+  typeof v === 'string' && v in SOUNDS_BY_ID ? (v as SoundId) : null
+
+const clampVolume = (v: unknown, fallback = 0.6) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback
+
+const asMinutes = (v: unknown, fallback = 45) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback
+
+function loadLastUsed(): LastUsed {
   try {
-    const raw = localStorage.getItem(key)
-    return raw && raw in SOUNDS_BY_ID ? (raw as SoundId) : null
+    const raw = localStorage.getItem(LAST_USED_KEY)
+    if (raw) {
+      const o = JSON.parse(raw) as Partial<LastUsed>
+      return { soundId: asSoundId(o.soundId), timerMinutes: asMinutes(o.timerMinutes), volume: clampVolume(o.volume) }
+    }
+    return {
+      soundId: asSoundId(localStorage.getItem(LEGACY_KEYS.sound)),
+      timerMinutes: readNumber(LEGACY_KEYS.timer, 45),
+      volume: clampVolume(readNumber(LEGACY_KEYS.volume, 0.6)),
+    }
   } catch {
-    return null
+    return { soundId: null, timerMinutes: 45, volume: 0.6 }
   }
 }
+
+function saveLastUsed(value: LastUsed) {
+  try {
+    localStorage.setItem(LAST_USED_KEY, JSON.stringify(value))
+    Object.values(LEGACY_KEYS).forEach((k) => localStorage.removeItem(k))
+  } catch {
+    /* private mode etc. */
+  }
+}
+
+const lastUsed = loadLastUsed()
 
 /** Freeze an AudioParam at its current value, discarding any scheduled automation. */
 function hold(param: AudioParam, at: number) {
@@ -128,10 +163,10 @@ class SleepEngine {
     fadeSeconds: null,
     fadeFromTimer: false,
     timerEndsAt: null,
-    timerMinutes: readNumber(TIMER_KEY, 45),
-    volume: Math.min(1, Math.max(0, readNumber(VOLUME_KEY, 0.6))),
+    timerMinutes: lastUsed.timerMinutes,
+    volume: lastUsed.volume,
     autostart: readNumber(AUTOSTART_KEY, 0) === 1,
-    lastSoundId: readSoundId(LAST_SOUND_KEY),
+    lastSoundId: lastUsed.soundId,
     pendingStart: null,
   }
 
@@ -153,7 +188,16 @@ class SleepEngine {
   }
 
   private set(patch: Partial<EngineState>) {
-    this.state = { ...this.state, ...patch }
+    const prev = this.state
+    this.state = { ...prev, ...patch }
+    const { lastSoundId, timerMinutes, volume } = this.state
+    if (
+      lastSoundId !== prev.lastSoundId ||
+      timerMinutes !== prev.timerMinutes ||
+      volume !== prev.volume
+    ) {
+      saveLastUsed({ soundId: lastSoundId, timerMinutes, volume })
+    }
     this.listeners.forEach((l) => l())
   }
 
@@ -280,7 +324,6 @@ class SleepEngine {
     if (this.voice) this.releaseVoice(this.voice, SWITCH_SECONDS)
     this.voice = { id, source, gain }
 
-    writeValue(LAST_SOUND_KEY, id)
     this.set({
       soundId: id,
       lastSoundId: id,
@@ -309,6 +352,12 @@ class SleepEngine {
     if (this.state.status !== 'idle') return // user got there first
     if (ctx.state === 'running') await this.play(id)
     else this.set({ pendingStart: id })
+  }
+
+  /** Play the last-used sound again (with the saved timer and volume). */
+  replay() {
+    const id = this.state.pendingStart ?? this.state.lastSoundId
+    if (id) void this.play(id)
   }
 
   setAutostart(on: boolean) {
@@ -343,7 +392,6 @@ class SleepEngine {
 
   setVolume(volume: number) {
     const v = Math.min(1, Math.max(0, volume))
-    writeValue(VOLUME_KEY, v)
     if (this.ctx && this.master) {
       this.master.gain.setTargetAtTime(volumeToGain(v), this.ctx.currentTime, 0.05)
     }
@@ -351,7 +399,6 @@ class SleepEngine {
   }
 
   setTimerMinutes(minutes: number) {
-    writeValue(TIMER_KEY, minutes)
     this.set({ timerMinutes: minutes })
     if (!this.ctx || !this.voice) return
     if (this.state.status === 'playing') {
