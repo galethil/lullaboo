@@ -1,6 +1,11 @@
 # Lullaboo 🌙
 
-A one-screen PWA for parents that plays soothing sleep sounds for kids: white, pink and brown noise, rain, ocean, wind, fan, heartbeat and shush.
+A one-screen PWA for parents that plays soothing sleep sounds for kids. There are 12 sounds in four rows:
+
+- **Noise:** white, pink, brown
+- **Ocean:** rolling waves; *Murmur* (deep waves with a murmuring bed and pebbles rustling in the backwash); *Shore* (waves splashing onto sand with fizzing foam)
+- **Weather & home:** rain, wind, fan
+- **Comfort:** heartbeat, shush, fireplace
 
 - **Fully offline, no backend.** Every sound is synthesised on the device with the Web Audio API into a seamless loop, so the app ships no audio files. A service worker precaches the app shell.
 - **Sleep timer** (15 min – 3 h). When it runs out, the sound fades away over the last 2 minutes. The fade is scheduled on the audio clock, so it stays on time even when the browser throttles background tabs.

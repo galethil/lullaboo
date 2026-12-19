@@ -4,8 +4,11 @@ import {
   Baby,
   CloudRain,
   Fan,
+  Flame,
   HeartPulse,
   Mountain,
+  Shell,
+  TreePalm,
   Waves,
   Wind,
   type LucideIcon,
@@ -18,10 +21,13 @@ export type SoundId =
   | 'brown'
   | 'rain'
   | 'ocean'
+  | 'murmur'
+  | 'shore'
   | 'wind'
   | 'fan'
   | 'heartbeat'
   | 'shush'
+  | 'fire'
 
 export interface SoundDef {
   id: SoundId
@@ -41,6 +47,7 @@ const wholeCycles = (period: (sr: number) => number, approxSeconds: number) => (
   return p * Math.max(1, Math.round((sr * approxSeconds) / p))
 }
 
+// Grid order (3 per row): noises · oceans · weather & home · comfort
 export const SOUNDS: SoundDef[] = [
   {
     id: 'white',
@@ -70,15 +77,6 @@ export const SOUNDS: SoundDef[] = [
     loopSamples: seconds(12),
   },
   {
-    id: 'rain',
-    name: 'Rain',
-    hint: 'Gentle shower',
-    icon: CloudRain,
-    colors: ['#bae6fd', '#93c5fd'],
-    generator: gen.rain,
-    loopSamples: seconds(20),
-  },
-  {
     id: 'ocean',
     name: 'Ocean',
     hint: 'Rolling waves',
@@ -86,6 +84,33 @@ export const SOUNDS: SoundDef[] = [
     colors: ['#a5f3fc', '#5eead4'],
     generator: gen.ocean,
     loopSamples: seconds(48),
+  },
+  {
+    id: 'murmur',
+    name: 'Murmur',
+    hint: 'Waves & rustle',
+    icon: Shell,
+    colors: ['#c4b5fd', '#7dd3fc'],
+    generator: gen.oceanMurmur,
+    loopSamples: seconds(44),
+  },
+  {
+    id: 'shore',
+    name: 'Shore',
+    hint: 'Splashes on sand',
+    icon: TreePalm,
+    colors: ['#fef3c7', '#67e8f9'],
+    generator: gen.shoreline,
+    loopSamples: seconds(32),
+  },
+  {
+    id: 'rain',
+    name: 'Rain',
+    hint: 'Gentle shower',
+    icon: CloudRain,
+    colors: ['#bae6fd', '#93c5fd'],
+    generator: gen.rain,
+    loopSamples: seconds(20),
   },
   {
     id: 'wind',
@@ -122,6 +147,15 @@ export const SOUNDS: SoundDef[] = [
     colors: ['#f5d0fe', '#d8b4fe'],
     generator: gen.shush,
     loopSamples: wholeCycles(gen.shushPeriod, 18),
+  },
+  {
+    id: 'fire',
+    name: 'Fireplace',
+    hint: 'Cozy crackle',
+    icon: Flame,
+    colors: ['#fecaca', '#fb923c'],
+    generator: gen.fireplace,
+    loopSamples: seconds(30),
   },
 ]
 
