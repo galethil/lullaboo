@@ -460,7 +460,7 @@ class SleepEngine {
       ms.metadata = new MediaMetadata({
         title: `${SOUNDS_BY_ID[id].name} sounds`,
         artist: 'Lullaboo',
-        artwork: [{ src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' }],
+        artwork: [{ src: new URL('pwa-512x512.png', document.baseURI).href, sizes: '512x512', type: 'image/png' }],
       })
       ms.playbackState = 'playing'
       ms.setActionHandler('pause', () => this.fadeOut())
