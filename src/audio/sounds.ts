@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import * as gen from './generators'
+import { SONGS } from './songs'
 
 export type SoundId =
   | 'white'
@@ -34,6 +35,16 @@ export type SoundId =
   | 'whale'
   | 'stream'
   | 'night'
+  // Lullabies (see songs.ts)
+  | 'brother-jacob'
+  | 'twinkle'
+  | 'brahms'
+  | 'moonlight'
+  | 'silent-night'
+  | 'greensleeves'
+  | 'little-lamb'
+  | 'row-boat'
+  | 'amazing-grace'
 
 /** Live settings of one layer of a sound. */
 export interface LayerMix {
@@ -69,6 +80,8 @@ export type TweakValues = [number, number]
 
 export interface SoundDef {
   id: SoundId
+  /** Sounds and lullabies live in separate tabs. Default 'sound'. */
+  kind?: 'sound' | 'song'
   name: string
   hint: string
   icon: LucideIcon
@@ -77,6 +90,12 @@ export interface SoundDef {
   generator: gen.Generator
   /** Loop length in samples for a given sample rate. */
   loopSamples: (sr: number) => number
+  /** How the loop is made seamless (default 'crossfade', music uses 'wrap'). */
+  loop?: gen.LoopMode
+  /** Render at this sample rate instead of the device's. */
+  renderRate?: number
+  /** Loudness target (RMS) instead of the default. */
+  level?: number
   /** One short sentence explaining what the two sliders do. */
   about: string
   controls: [ControlDef, ControlDef]
@@ -103,7 +122,7 @@ const wholeCycles = (period: (sr: number) => number, approxSeconds: number) => (
 }
 
 // Grid order (3 per row): noises · oceans · weather & home · comfort · nature
-export const SOUNDS: SoundDef[] = [
+const AMBIENT: SoundDef[] = [
   {
     id: 'white',
     name: 'White',
@@ -301,6 +320,12 @@ export const SOUNDS: SoundDef[] = [
     mix: (a, b) => ({ layers: { chorus: { gain: 2 * a }, air: { gain: lerp(0.15, 1.85, b) } } }),
   },
 ]
+
+/** Everything playable: ambient sounds, then lullabies. */
+export const SOUNDS: SoundDef[] = [...AMBIENT, ...SONGS]
+
+export type Tab = 'sound' | 'song'
+export const kindOf = (def: SoundDef): Tab => def.kind ?? 'sound'
 
 export const SOUNDS_BY_ID = Object.fromEntries(SOUNDS.map((s) => [s.id, s])) as Record<
   SoundId,

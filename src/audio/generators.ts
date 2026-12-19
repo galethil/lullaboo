@@ -7,10 +7,10 @@
  * A generator receives the sample rate, the number of samples to produce
  * (loop length + crossfade tail) and the loop length. It returns one or more
  * named layers (e.g. "waves" and "murmur"), each with one Float32Array per
- * channel. Layers are played as separate, synchronised loops so the sound
- * controls can change their balance, pitch and tone while playing.
- * `renderLayers` folds each tail into its head with an equal-power crossfade
- * so the loop point is inaudible.
+ * channel (one channel = mono, played in the centre). Layers are played as
+ * separate, synchronised loops so the sound controls can change their
+ * balance, pitch and tone while playing. `renderLayers` then makes each
+ * layer loop seamlessly (see LoopMode).
  */
 
 export type Channels = Float32Array[]
@@ -19,12 +19,14 @@ export type Generator = (sr: number, total: number, loopLen: number) => Layers
 
 const CHANNELS = 2
 const CROSSFADE_SECONDS = 1.5
+/** Music: how long notes may ring past the loop end before wrapping to its start. */
+const WRAP_TAIL_SECONDS = 4
 const TARGET_RMS = 0.16
 
-const white = () => Math.random() * 2 - 1
+export const white = () => Math.random() * 2 - 1
 
 /** Smoothly wandering random value in [0, 1] (for gusts, swells, etc.). */
-function wander(sr: number, total: number, ratePerSecond: number): Float32Array {
+export function wander(sr: number, total: number, ratePerSecond: number): Float32Array {
   const out = new Float32Array(total)
   const step = Math.max(1, Math.floor(sr / ratePerSecond))
   let from = Math.random()
@@ -42,7 +44,7 @@ function wander(sr: number, total: number, ratePerSecond: number): Float32Array 
   return out
 }
 
-function pinkChannel(total: number): Float32Array {
+export function pinkChannel(total: number): Float32Array {
   // Paul Kellet's refined pink noise filter
   const out = new Float32Array(total)
   let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0
@@ -70,7 +72,7 @@ function brownChannel(total: number): Float32Array {
   return out
 }
 
-function onePoleLowpass(data: Float32Array, sr: number, cutoff: number): Float32Array {
+export function onePoleLowpass(data: Float32Array, sr: number, cutoff: number): Float32Array {
   const out = new Float32Array(data.length)
   const a = 1 - Math.exp((-2 * Math.PI * cutoff) / sr)
   let y = 0
@@ -473,7 +475,7 @@ export const shush: Generator = (sr, total) => {
 }
 
 /** Feedback echoes with a darkening loop, like sound travelling far under water. Returns only the echoes. */
-function echoes(src: Float32Array, sr: number, delaysSeconds: number[], feedback = 0.55) {
+export function echoes(src: Float32Array, sr: number, delaysSeconds: number[], feedback = 0.55) {
   const wet = new Float32Array(src.length)
   for (const d of delaysSeconds) {
     const D = Math.floor(d * sr)
@@ -667,55 +669,95 @@ export const summerNight: Generator = (sr, total) => {
   })
 }
 
+/**
+ * Make a noise texture loop on its own inside a 'wrap' render: fold the part
+ * after `loopLen` into the start with an equal-power crossfade, then silence
+ * it so the wrap adds nothing more.
+ */
+export function foldTail(data: Float32Array, loopLen: number) {
+  const fade = Math.min(data.length - loopLen, loopLen)
+  for (let i = 0; i < fade; i++) {
+    const x = (i / fade) * (Math.PI / 2)
+    data[i] = data[i] * Math.sin(x) + data[loopLen + i] * Math.cos(x)
+  }
+  data.fill(0, loopLen)
+  return data
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
 
 /**
- * Render a generator into one seamless looping AudioBuffer per layer.
- *
- * @param weights Default gain of each layer. Loudness is normalised on the mix
- *   at these gains, so every sound plays at a similar level with its controls
- *   at their defaults. The same gain is applied to all layers so their
- *   balance is kept.
+ * How a loop is made seamless:
+ * - 'crossfade' (textures): the generator renders a little past the loop end
+ *   and that tail is crossfaded into the start.
+ * - 'wrap' (music): notes start inside the loop; whatever still rings past
+ *   the end (note tails, echoes) is added back onto the start, exactly as it
+ *   would sound when the loop repeats. Nothing is faded, so the first note of
+ *   a song is never muted.
  */
+export type LoopMode = 'crossfade' | 'wrap'
+
+export interface RenderOptions {
+  /**
+   * Default gain of each layer. Loudness is normalised on the mix at these
+   * gains, so every sound plays at a similar level with its controls at their
+   * defaults. The same gain is applied to all layers so their balance is kept.
+   */
+  weights?: Record<string, number>
+  mode?: LoopMode
+  /** Render at this sample rate instead of the context's (saves memory and time). */
+  sampleRate?: number
+  targetRms?: number
+}
+
+/** Render a generator into one seamless looping AudioBuffer per layer. */
 export function renderLayers(
   ctx: BaseAudioContext,
   generator: Generator,
   loopSamples: number,
-  weights: Record<string, number> = {},
+  { weights = {}, mode = 'crossfade', sampleRate, targetRms = TARGET_RMS }: RenderOptions = {},
 ): Record<string, AudioBuffer> {
-  const sr = ctx.sampleRate
-  const fade = Math.floor(sr * CROSSFADE_SECONDS)
-  const layers = generator(sr, loopSamples + fade, loopSamples)
+  const sr = sampleRate ?? ctx.sampleRate
+  const tail = Math.floor(sr * (mode === 'wrap' ? WRAP_TAIL_SECONDS : CROSSFADE_SECONDS))
+  const layers = generator(sr, loopSamples + tail, loopSamples)
   const names = Object.keys(layers)
 
-  // Equal-power crossfade: fold the tail into the head.
   for (const name of names) {
     for (const data of layers[name]) {
-      for (let i = 0; i < fade; i++) {
-        const x = (i / fade) * (Math.PI / 2)
-        data[i] = data[i] * Math.sin(x) + data[loopSamples + i] * Math.cos(x)
+      if (mode === 'wrap') {
+        for (let i = 0; i < tail; i++) data[i % loopSamples] += data[loopSamples + i]
+      } else {
+        // Equal-power crossfade: fold the tail into the head.
+        for (let i = 0; i < tail; i++) {
+          const x = (i / tail) * (Math.PI / 2)
+          data[i] = data[i] * Math.sin(x) + data[loopSamples + i] * Math.cos(x)
+        }
       }
     }
   }
 
-  // Loudness-normalise the default mix.
+  // Loudness-normalise the default mix. Mono layers play in both channels.
   let sum = 0
   for (let ch = 0; ch < CHANNELS; ch++) {
     for (let i = 0; i < loopSamples; i++) {
       let x = 0
-      for (const name of names) x += layers[name][ch][i] * (weights[name] ?? 1)
+      for (const name of names) {
+        const chans = layers[name]
+        x += chans[Math.min(ch, chans.length - 1)][i] * (weights[name] ?? 1)
+      }
       sum += x * x
     }
   }
   const rms = Math.sqrt(sum / (loopSamples * CHANNELS)) || 1
-  const gain = TARGET_RMS / rms
+  const gain = targetRms / rms
 
   const buffers: Record<string, AudioBuffer> = {}
   for (const name of names) {
-    const buffer = ctx.createBuffer(CHANNELS, loopSamples, sr)
-    layers[name].forEach((data, ch) => {
+    const chans = layers[name]
+    const buffer = ctx.createBuffer(chans.length, loopSamples, sr)
+    chans.forEach((data, ch) => {
       const out = buffer.getChannelData(ch)
       for (let i = 0; i < loopSamples; i++) out[i] = Math.tanh(data[i] * gain) // soft clip
     })

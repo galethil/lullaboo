@@ -10,6 +10,8 @@ A one-screen PWA for parents that plays soothing sleep sounds for kids. There ar
 
 The first three rows show by default; **Show more** reveals the rest.
 
+A **Sounds / Lullabies** switch above the grid flips it to 9 lullabies: *Brother Jacob*, *Twinkle*, *Brahms' Lullaby*, *Moonlight* (Au clair de la lune), *Silent Night*, *Greensleeves*, *Little Lamb*, *Row Your Boat* and *Amazing Grace*. All are traditional, public-domain melodies. They are synthesised on the device like the sounds (music box, flute, harp, soft piano, marimba), loop seamlessly and work with the timer, fades, favorites and the media widget. Each song has two sliders: **Instrument** blends between two instruments, and the second adds a part that suits the song, such as the other voices of the round in *Brother Jacob*, twinkling stars, strings, a choir, a lute, a cello or a river under the boat. The selected tab is remembered (`lullaboo:tab`), and a dot on the other tab shows when something is playing there.
+
 - **Fully offline, no backend.** Every sound is synthesised on the device with the Web Audio API into a seamless loop, so the app ships no audio files. A service worker precaches the app shell.
 - **Sleep timer** (15 min – 3 h). When it runs out, the sound fades away over the last 2 minutes. The fade is scheduled on the audio clock, so it stays on time even when the browser throttles background tabs.
 - **Fade out**: lowers the volume continuously to silence over 15 s.
@@ -42,10 +44,12 @@ npm run generate-pwa-assets  # regenerate PNG icons from public/icon.svg
 src/
   audio/generators.ts   procedural sound synthesis into layered, seamless loops
   audio/sounds.ts       sound catalogue (name, icon, colours, generator, two controls each)
+  audio/music.ts        lullaby engine: note/chord notation, instruments, accompaniment parts
+  audio/songs.ts        lullaby catalogue: melodies, chords, instruments and controls
   audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, live sound controls
   audio/autostart.ts    last-used tracking and autostart after 10+ min away
   audio/keepAlive.ts    silent <audio> loop that keeps playback alive in the background
-  components/           NightSky, NowPlaying, SoundGrid, SoundTile, TimerPicker, SoundControls
+  components/           NightSky, NowPlaying, GridTabs, SoundGrid, SoundTile, TimerPicker, SoundControls
   App.tsx               the single screen
 ```
 

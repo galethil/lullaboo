@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { NO_AUTOSTART_ATTR } from '../audio/autostart'
 import type { EngineState } from '../audio/engine'
-import { SOUNDS, SOUNDS_BY_ID, type SoundDef, type SoundId } from '../audio/sounds'
+import { kindOf, SOUNDS, SOUNDS_BY_ID, type SoundDef, type SoundId, type Tab } from '../audio/sounds'
 import { useFlip } from '../hooks/useFlip'
 import { SoundTile } from './SoundTile'
 
@@ -10,20 +10,23 @@ import { SoundTile } from './SoundTile'
 const COLLAPSED_COUNT = 9
 
 interface Props {
+  /** Which kind of tiles to show: ambient sounds or lullabies. */
+  kind: Tab
   state: EngineState
   activeSound: SoundDef | null
   onSelect: (id: SoundId) => void
 }
 
-export function SoundGrid({ state, activeSound, onSelect }: Props) {
+export function SoundGrid({ kind, state, activeSound, onSelect }: Props) {
   const [expanded, setExpanded] = useState(false)
   const gridRef = useRef<HTMLElement>(null)
 
   // Favorites first (most recently added on top), then the rest in their usual order.
   const ordered = useMemo(() => {
     const favs = state.favorites.map((id) => SOUNDS_BY_ID[id])
-    return [...favs, ...SOUNDS.filter((s) => !state.favorites.includes(s.id))]
-  }, [state.favorites])
+    const all = [...favs, ...SOUNDS.filter((s) => !state.favorites.includes(s.id))]
+    return all.filter((s) => kindOf(s) === kind)
+  }, [state.favorites, kind])
   const visible = expanded ? ordered : ordered.slice(0, COLLAPSED_COUNT)
   const hiddenCount = ordered.length - COLLAPSED_COUNT
 
@@ -31,7 +34,13 @@ export function SoundGrid({ state, activeSound, onSelect }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      <section ref={gridRef} aria-label="Sounds" id="sound-grid" className="grid grid-cols-3 gap-3">
+      <section
+        ref={gridRef}
+        id="sound-grid"
+        role="tabpanel"
+        aria-label={kind === 'song' ? 'Lullabies' : 'Sounds'}
+        className="grid grid-cols-3 gap-3"
+      >
         {visible.map((sound, i) => (
           <div key={sound.id} data-flip={sound.id} className="grid">
             <SoundTile

@@ -1,6 +1,6 @@
 import { renderLayers } from './generators'
 import { keepAlive } from './keepAlive'
-import { defaultTweaks, SOUNDS_BY_ID, type Mix, type SoundId, type TweakValues } from './sounds'
+import { defaultTweaks, kindOf, SOUNDS_BY_ID, type Mix, type SoundId, type TweakValues } from './sounds'
 
 /** Length of the "Fade out" button's fade. */
 export const MANUAL_FADE_SECONDS = 15
@@ -342,7 +342,13 @@ class SleepEngine {
       const weights = Object.fromEntries(
         Object.entries(def.mix(a, b).layers ?? {}).map(([name, l]) => [name, l.gain ?? 1]),
       )
-      buffers = renderLayers(ctx, def.generator, def.loopSamples(ctx.sampleRate), weights)
+      const sampleRate = def.renderRate ?? ctx.sampleRate
+      buffers = renderLayers(ctx, def.generator, def.loopSamples(sampleRate), {
+        weights,
+        mode: def.loop,
+        sampleRate,
+        targetRms: def.level,
+      })
     }
     this.buffers.set(id, buffers)
     // Bound memory: each rendered sound is several MB per layer.
@@ -737,7 +743,7 @@ class SleepEngine {
     const id = this.voice.id
     try {
       ms.metadata = new MediaMetadata({
-        title: `${SOUNDS_BY_ID[id].name} sounds`,
+        title: kindOf(SOUNDS_BY_ID[id]) === 'song' ? SOUNDS_BY_ID[id].name : `${SOUNDS_BY_ID[id].name} sounds`,
         artist: 'Lullaboo',
         artwork: [{ src: new URL('pwa-512x512.png', document.baseURI).href, sizes: '512x512', type: 'image/png' }],
       })

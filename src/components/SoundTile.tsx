@@ -109,7 +109,13 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, favorite, 
         </span>
 
         <span className="relative text-center leading-tight">
-          <span className="block text-[15px] font-extrabold tracking-tight text-white">{sound.name}</span>
+          <span
+            className={`block font-extrabold tracking-tight text-white ${
+              sound.name.length > 10 ? 'text-[13px] leading-[1.15]' : 'text-[15px]'
+            }`}
+          >
+            {sound.name}
+          </span>
           <span className="block text-[11px] font-semibold text-white/45">{sound.hint}</span>
         </span>
       </span>

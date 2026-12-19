@@ -1,6 +1,8 @@
 import { Sparkles } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { engine, tweaksFor } from './audio/engine'
-import { SOUNDS_BY_ID } from './audio/sounds'
+import { kindOf, SOUNDS_BY_ID, type Tab } from './audio/sounds'
+import { GridTabs } from './components/GridTabs'
 import { NightSky } from './components/NightSky'
 import { NowPlaying } from './components/NowPlaying'
 import { SoundControls } from './components/SoundControls'
@@ -10,7 +12,25 @@ import { useEngine } from './hooks/useEngine'
 import { useNow } from './hooks/useNow'
 import { greeting } from './lib/format'
 
+const TAB_KEY = 'lullaboo:tab'
+
+function loadTab(): Tab {
+  try {
+    return localStorage.getItem(TAB_KEY) === 'song' ? 'song' : 'sound'
+  } catch {
+    return 'sound'
+  }
+}
+
 export default function App() {
+  const [tab, setTab] = useState<Tab>(loadTab)
+  useEffect(() => {
+    try {
+      localStorage.setItem(TAB_KEY, tab)
+    } catch {
+      /* private mode etc. */
+    }
+  }, [tab])
   const state = useEngine()
   const ticking = state.status !== 'idle' && Boolean(state.fadeEndsAt || state.timerEndsAt)
   const now = useNow(ticking)
@@ -45,7 +65,14 @@ export default function App() {
           onToggleFavorite={(id) => engine.toggleFavorite(id)}
         />
 
-        <SoundGrid state={state} activeSound={activeSound} onSelect={(id) => void engine.play(id)} />
+        <GridTabs value={tab} onChange={setTab} playingIn={activeSound ? kindOf(activeSound) : null} />
+        <SoundGrid
+          key={tab} // fresh grid (collapsed, entrance animation) per tab
+          kind={tab}
+          state={state}
+          activeSound={activeSound}
+          onSelect={(id) => void engine.play(id)}
+        />
 
         <TimerPicker value={state.timerMinutes} onChange={(m) => engine.setTimerMinutes(m)} />
         <SoundControls
