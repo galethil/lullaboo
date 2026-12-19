@@ -9,9 +9,10 @@
  *
  * While a sound plays we therefore also play a looping, (virtually) silent
  * <audio> element. The OS then treats Lullaboo as a media player: playback
- * continues in the background and lock-screen / notification controls appear
- * (wired up via the Media Session API in the engine). On iOS it also puts the
- * page in the "playback" audio session, so Web Audio ignores the silent switch.
+ * continues in the background and a media notification / lock-screen widget
+ * appears (its buttons are wired up via the Media Session API in the engine).
+ * On iOS it also puts the page in the "playback" audio session, so Web Audio
+ * ignores the silent switch.
  *
  * The silent track is generated in code, so there is still no audio file.
  */
@@ -45,23 +46,56 @@ function silentWav(seconds = 10, sampleRate = 8000): Blob {
 
 class KeepAlive {
   private el: HTMLAudioElement | null = null
+  private url: string | null = null
+  /** What the app wants; used to tell our own play/pause from the system's. */
+  private wanted = false
 
-  /** Call synchronously from a user gesture the first time (autoplay policy). */
-  start() {
+  /** The OS/browser paused the media (e.g. widget button without a handler, call). */
+  onExternalPause: (() => void) | null = null
+  /** The OS/browser resumed the media (e.g. widget play button). */
+  onExternalPlay: (() => void) | null = null
+
+  private ensure() {
     if (!this.el) {
       const el = new Audio()
-      el.src = URL.createObjectURL(silentWav())
       el.loop = true
       el.preload = 'auto'
       el.setAttribute('playsinline', '')
-      el.setAttribute('aria-hidden', 'true')
+      el.addEventListener('pause', () => {
+        if (this.wanted) this.onExternalPause?.()
+      })
+      el.addEventListener('play', () => {
+        if (!this.wanted) this.onExternalPlay?.()
+      })
       this.el = el
     }
-    if (this.el.paused) void this.el.play().catch(() => {})
+    if (!this.el.getAttribute('src')) {
+      this.url ??= URL.createObjectURL(silentWav())
+      this.el.src = this.url
+    }
+    return this.el
   }
 
-  stop() {
+  /** Call synchronously from a user gesture the first time (autoplay policy). */
+  start() {
+    const el = this.ensure()
+    this.wanted = true
+    if (el.paused) void el.play().catch(() => {})
+  }
+
+  /** Pause but keep the media loaded: the OS widget stays, showing "play". */
+  pause() {
+    this.wanted = false
     this.el?.pause()
+  }
+
+  /** Pause and unload the media so the OS removes the widget. */
+  release() {
+    this.wanted = false
+    if (!this.el) return
+    this.el.pause()
+    this.el.removeAttribute('src')
+    this.el.load()
   }
 
   get playing() {

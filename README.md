@@ -48,6 +48,9 @@ Tunable constants are in `src/audio/engine.ts`: `MANUAL_FADE_SECONDS` (15) and `
 
 ## Notes
 
-- **Background / lock-screen playback:** mobile browsers keep a backgrounded page running only while it plays media through an `<audio>` element; Web Audio alone gets suspended after a few seconds. So while a sound plays, `src/audio/keepAlive.ts` also loops a near-silent `<audio>` track that's generated in code. Android then treats Lullaboo as a media player and keeps playing, with media-notification and lock-screen controls (pause = 15 s fade-out, play = replay the last sound).
+- **Background / lock-screen playback:** mobile browsers keep a backgrounded page running only while it plays media through an `<audio>` element; Web Audio alone gets suspended after a few seconds. So while a sound plays, `src/audio/keepAlive.ts` also loops a near-silent `<audio>` track that's generated in code. Android then treats Lullaboo as a media player and keeps playing, with a media widget in the notification shade and on the lock screen:
+  - **Pause** in the widget stops the sound within about a second. The widget stays and shows **Play**, which restarts the last sound.
+  - Stopping in the app (Stop now, the end of a fade-out, or the sleep timer) removes the widget.
+  - If the system pauses or resumes the audio itself (for example, during a phone call), the app follows along.
 - **iOS:** add the app to the Home Screen for the full-screen PWA. Sound plays with the silent switch on (via the `playback` audio session and the keep-alive track). Background playback depends on the iOS version, so keeping the screen on (dimmed) is the safest option.
 - Installing the app and the service worker need HTTPS (or `localhost`).

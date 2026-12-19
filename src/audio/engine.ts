@@ -10,6 +10,8 @@ export const TIMER_FADE_SECONDS = 120
 const SWITCH_SECONDS = 1.5
 /** Short ramp used by "Stop now" so it doesn't click. */
 const STOP_NOW_SECONDS = 0.2
+/** Pause from the phone's media widget / lock screen: quick but soft. */
+const MEDIA_PAUSE_SECONDS = 0.8
 
 const AUTOSTART_KEY = 'lullaboo:autostart'
 /** Last-used settings: sound, timer and volume, stored as one JSON record. */
@@ -176,6 +178,34 @@ class SleepEngine {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') this.reconcile()
       })
+    }
+    this.initMediaControls()
+  }
+
+  /**
+   * The phone's media widget / lock-screen controls. Registered once, so the
+   * buttons keep working after playback stops.
+   */
+  private initMediaControls() {
+    // If the OS pauses/resumes the keep-alive track itself (no handler used,
+    // audio focus lost to a call, ...), follow it.
+    keepAlive.onExternalPause = () => this.pauseFromMediaControls()
+    keepAlive.onExternalPlay = () => {
+      if (this.state.status === 'idle') this.replay()
+    }
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    const ms = navigator.mediaSession
+    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+      ['play', () => this.replay()],
+      ['pause', () => this.pauseFromMediaControls()],
+      ['stop', () => this.stopNow()],
+    ]
+    for (const [action, handler] of handlers) {
+      try {
+        ms.setActionHandler(action, handler)
+      } catch {
+        /* action not supported */
+      }
     }
   }
 
@@ -356,7 +386,7 @@ class SleepEngine {
     if (ctx.state === 'running') {
       await this.play(id)
     } else {
-      keepAlive.stop()
+      keepAlive.release()
       this.set({ pendingStart: id })
     }
   }
@@ -379,6 +409,18 @@ class SleepEngine {
     if (this.voice) this.releaseVoice(this.voice, STOP_NOW_SECONDS)
     this.voice = null
     this.toIdle()
+  }
+
+  /**
+   * Pause button in the phone's media widget: stop quickly (soft ramp) and
+   * keep the widget, now showing "play", so the sound can be restarted from it.
+   */
+  pauseFromMediaControls() {
+    this.playToken++
+    this.clearHandles()
+    if (this.voice) this.releaseVoice(this.voice, MEDIA_PAUSE_SECONDS)
+    this.voice = null
+    this.toIdle('keep')
   }
 
   /** Continuously lower the volume to silence, then stop. */
@@ -492,7 +534,12 @@ class SleepEngine {
     this.toIdle()
   }
 
-  private toIdle() {
+  /**
+   * @param widget 'remove' (stopped in the app or by the timer) unloads the
+   *   keep-alive track so the OS removes the media widget; 'keep' leaves the
+   *   widget showing "play" (paused from the widget itself).
+   */
+  private toIdle(widget: 'keep' | 'remove' = 'remove') {
     this.set({
       pendingStart: null,
       soundId: null,
@@ -503,8 +550,13 @@ class SleepEngine {
       fadeFromTimer: false,
       timerEndsAt: null,
     })
-    keepAlive.stop()
-    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'
+    if (widget === 'keep') keepAlive.pause()
+    else keepAlive.release()
+    if ('mediaSession' in navigator) {
+      const ms = navigator.mediaSession
+      ms.playbackState = widget === 'keep' ? 'paused' : 'none'
+      if (widget === 'remove') ms.metadata = null
+    }
   }
 
   private updateMediaSession() {
@@ -518,9 +570,6 @@ class SleepEngine {
         artwork: [{ src: new URL('pwa-512x512.png', document.baseURI).href, sizes: '512x512', type: 'image/png' }],
       })
       ms.playbackState = 'playing'
-      ms.setActionHandler('pause', () => this.fadeOut())
-      ms.setActionHandler('stop', () => this.stopNow())
-      ms.setActionHandler('play', () => this.replay())
     } catch {
       /* not supported */
     }
