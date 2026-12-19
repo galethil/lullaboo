@@ -12,9 +12,10 @@ A one-screen PWA for parents that plays soothing sleep sounds for kids. There ar
 - **Fade out**: lowers the volume continuously to silence over 15 s.
 - **Stop now**: stops at once (with a 0.2 s ramp so it doesn't click).
 - Tap another sound to crossfade to it. Tap the active sound while it's fading to bring it back.
-- **Autostart on startup** (the *Autostart* checkbox in the top card): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved volume and timer. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
-- **Play**: when nothing is playing, the *Fade out* button becomes *Play*. It replays the last-used sound with the saved timer and volume. The last-used sound tile has a thin border.
-- The last-used settings (sound, timer, volume) are saved in `localStorage` as one record, `lullaboo:lastUsed`, alongside the autostart setting (`lullaboo:autostart`) and the last-used time (`lullaboo:lastActive`). Settings saved under the older individual keys are migrated automatically.
+- **Sound controls**: the bottom card has two sliders that shape the current sound while it plays (or, when idle, the sound *Play* will start). Each sound has its own pair, for example *Murmur* (murmur level, with the waves unchanged) and *Waves* (deep ↔ bright) for Murmur, *Tempo* and *Whoosh* for Heartbeat, or *Speed* and *Motor hum* for Fan. *Reset* puts them back to the defaults. There's no volume slider: sounds play at a normal level, and you set loudness with the device volume.
+- **Autostart on startup** (the *Autostart* checkbox in the top card): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved timer and sound settings. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
+- **Play**: when nothing is playing, the *Fade out* button becomes *Play*. It replays the last-used sound with the saved timer and sound settings. The last-used sound tile has a thin border.
+- The last-used settings (sound, timer) are saved in `localStorage` as one record, `lullaboo:lastUsed`. The sound-control sliders are saved per sound in `lullaboo:tweaks`. Both sit alongside the autostart setting (`lullaboo:autostart`) and the last-used time (`lullaboo:lastActive`). Settings saved under the older individual keys are migrated automatically.
 
 ## Stack
 
@@ -35,12 +36,12 @@ npm run generate-pwa-assets  # regenerate PNG icons from public/icon.svg
 
 ```
 src/
-  audio/generators.ts   procedural sound synthesis + seamless loop rendering
-  audio/sounds.ts       sound catalogue (name, icon, colours, generator)
-  audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, volume
+  audio/generators.ts   procedural sound synthesis into layered, seamless loops
+  audio/sounds.ts       sound catalogue (name, icon, colours, generator, two controls each)
+  audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, live sound controls
   audio/autostart.ts    last-used tracking and autostart after 10+ min away
   audio/keepAlive.ts    silent <audio> loop that keeps playback alive in the background
-  components/           NightSky, NowPlaying, SoundTile, TimerPicker, VolumeControl
+  components/           NightSky, NowPlaying, SoundTile, TimerPicker, SoundControls
   App.tsx               the single screen
 ```
 

@@ -1,11 +1,11 @@
 import { Sparkles } from 'lucide-react'
-import { engine } from './audio/engine'
+import { engine, tweaksFor } from './audio/engine'
 import { SOUNDS, SOUNDS_BY_ID } from './audio/sounds'
 import { NightSky } from './components/NightSky'
 import { NowPlaying } from './components/NowPlaying'
+import { SoundControls } from './components/SoundControls'
 import { SoundTile } from './components/SoundTile'
 import { TimerPicker } from './components/TimerPicker'
-import { VolumeControl } from './components/VolumeControl'
 import { useEngine } from './hooks/useEngine'
 import { useNow } from './hooks/useNow'
 import { greeting } from './lib/format'
@@ -15,6 +15,9 @@ export default function App() {
   const ticking = state.status !== 'idle' && Boolean(state.fadeEndsAt || state.timerEndsAt)
   const now = useNow(ticking)
   const activeSound = state.status !== 'idle' && state.soundId ? SOUNDS_BY_ID[state.soundId] : null
+  // The controls shape the playing sound, or the one Play will start next.
+  const nextId = state.pendingStart ?? state.lastSoundId
+  const controlled = activeSound ?? (nextId ? SOUNDS_BY_ID[nextId] : null)
 
   return (
     <>
@@ -57,7 +60,13 @@ export default function App() {
         </section>
 
         <TimerPicker value={state.timerMinutes} onChange={(m) => engine.setTimerMinutes(m)} />
-        <VolumeControl value={state.volume} onChange={(v) => engine.setVolume(v)} />
+        <SoundControls
+          sound={controlled}
+          playing={Boolean(activeSound)}
+          values={controlled ? tweaksFor(state.tweaks, controlled.id) : [0, 0]}
+          onChange={(index, value) => controlled && engine.setTweak(controlled.id, index, value)}
+          onReset={() => controlled && engine.resetTweaks(controlled.id)}
+        />
 
         <footer className="mt-auto pt-2 text-center text-[11px] font-semibold text-white/30">
           Works offline · Sounds are generated on your device

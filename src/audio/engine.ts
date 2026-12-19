@@ -1,6 +1,6 @@
-import { renderLoop } from './generators'
+import { renderLayers } from './generators'
 import { keepAlive } from './keepAlive'
-import { SOUNDS_BY_ID, type SoundId } from './sounds'
+import { defaultTweaks, SOUNDS_BY_ID, type Mix, type SoundId, type TweakValues } from './sounds'
 
 /** Length of the "Fade out" button's fade. */
 export const MANUAL_FADE_SECONDS = 15
@@ -12,18 +12,27 @@ const SWITCH_SECONDS = 1.5
 const STOP_NOW_SECONDS = 0.2
 /** Pause from the phone's media widget / lock screen: quick but soft. */
 const MEDIA_PAUSE_SECONDS = 0.8
+/** Smoothing time constant for slider changes, so they never click or zip. */
+const TWEAK_SMOOTHING = 0.08
+/** Rendered sounds kept in memory; older ones are re-synthesised when played again. */
+const MAX_CACHED_SOUNDS = 3
+/** Cutoff used for "fully open" lowpass filters. */
+const OPEN_CUTOFF = 20000
 
 const AUTOSTART_KEY = 'lullaboo:autostart'
-/** Last-used settings: sound, timer and volume, stored as one JSON record. */
+/** Last-used settings: sound and timer, stored as one JSON record. */
 const LAST_USED_KEY = 'lullaboo:lastUsed'
 /** Pre-1.x individual keys, migrated into LAST_USED_KEY on first load. */
 const LEGACY_KEYS = { volume: 'lullaboo:volume', timer: 'lullaboo:timer', sound: 'lullaboo:lastSound' }
+/** Sound-control slider positions per sound: { [soundId]: [a, b] }. */
+const TWEAKS_KEY = 'lullaboo:tweaks'
 
 export interface LastUsed {
   soundId: SoundId | null
   timerMinutes: number
-  volume: number
 }
+
+export type Tweaks = Partial<Record<SoundId, TweakValues>>
 
 export type Status = 'idle' | 'playing' | 'fading'
 
@@ -42,8 +51,8 @@ export interface EngineState {
   timerEndsAt: number | null
   /** Selected sleep-timer length (0 = off). Persisted. */
   timerMinutes: number
-  /** 0..1, persisted. */
-  volume: number
+  /** Sound-control slider positions, per sound. Persisted. */
+  tweaks: Tweaks
   /** Start the last sound automatically when the app opens. Persisted. */
   autostart: boolean
   /** Most recently played sound, used by autostart. Persisted. */
@@ -55,9 +64,26 @@ export interface EngineState {
   pendingStart: SoundId | null
 }
 
+interface LayerNodes {
+  source: AudioBufferSourceNode
+  filter: BiquadFilterNode
+  gain: GainNode
+}
+
+/**
+ * One playing sound:
+ *   each layer: source → lowpass → gain ─┐
+ *   bus → low shelf → high shelf → lowpass → swell (LFO) → gain (crossfades) → fader
+ */
 interface Voice {
   id: SoundId
-  source: AudioBufferSourceNode
+  layers: Record<string, LayerNodes>
+  lowShelf: BiquadFilterNode
+  highShelf: BiquadFilterNode
+  lowpass: BiquadFilterNode
+  swell: GainNode
+  lfo: OscillatorNode
+  lfoDepth: GainNode
   gain: GainNode
 }
 
@@ -84,8 +110,7 @@ function writeValue(key: string, value: string | number) {
 const asSoundId = (v: unknown): SoundId | null =>
   typeof v === 'string' && v in SOUNDS_BY_ID ? (v as SoundId) : null
 
-const clampVolume = (v: unknown, fallback = 0.6) =>
-  typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
 
 const asMinutes = (v: unknown, fallback = 45) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback
@@ -95,17 +120,40 @@ function loadLastUsed(): LastUsed {
     const raw = localStorage.getItem(LAST_USED_KEY)
     if (raw) {
       const o = JSON.parse(raw) as Partial<LastUsed>
-      return { soundId: asSoundId(o.soundId), timerMinutes: asMinutes(o.timerMinutes), volume: clampVolume(o.volume) }
+      return { soundId: asSoundId(o.soundId), timerMinutes: asMinutes(o.timerMinutes) }
     }
     return {
       soundId: asSoundId(localStorage.getItem(LEGACY_KEYS.sound)),
       timerMinutes: readNumber(LEGACY_KEYS.timer, 45),
-      volume: clampVolume(readNumber(LEGACY_KEYS.volume, 0.6)),
     }
   } catch {
-    return { soundId: null, timerMinutes: 45, volume: 0.6 }
+    return { soundId: null, timerMinutes: 45 }
   }
 }
+
+function loadTweaks(): Tweaks {
+  const out: Tweaks = {}
+  try {
+    const o = JSON.parse(localStorage.getItem(TWEAKS_KEY) ?? '{}') as Record<string, unknown>
+    for (const [key, value] of Object.entries(o)) {
+      const id = asSoundId(key)
+      if (
+        id &&
+        Array.isArray(value) &&
+        value.length === 2 &&
+        value.every((n) => typeof n === 'number' && Number.isFinite(n))
+      ) {
+        out[id] = [clamp01(value[0]), clamp01(value[1])]
+      }
+    }
+  } catch {
+    /* corrupt or unavailable: use defaults */
+  }
+  return out
+}
+
+/** Slider positions for a sound: saved ones, or the sound's defaults. */
+export const tweaksFor = (tweaks: Tweaks, id: SoundId): TweakValues => tweaks[id] ?? defaultTweaks(id)
 
 function saveLastUsed(value: LastUsed) {
   try {
@@ -140,8 +188,6 @@ function fadeCurve(from: number, points = 512) {
   return curve
 }
 
-const volumeToGain = (v: number) => v * v
-
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 const nextFrame = () =>
@@ -149,10 +195,10 @@ const nextFrame = () =>
 
 class SleepEngine {
   private ctx: AudioContext | null = null
-  private master: GainNode | null = null // user volume
   private fader: GainNode | null = null // fade-outs (manual + timer)
   private voice: Voice | null = null
-  private buffers = new Map<SoundId, AudioBuffer>()
+  /** Rendered layers per sound, least recently used first. */
+  private buffers = new Map<SoundId, Record<string, AudioBuffer>>()
   private handles: ReturnType<typeof setTimeout>[] = []
   private playToken = 0
   private listeners = new Set<() => void>()
@@ -167,7 +213,7 @@ class SleepEngine {
     fadeFromTimer: false,
     timerEndsAt: null,
     timerMinutes: lastUsed.timerMinutes,
-    volume: lastUsed.volume,
+    tweaks: loadTweaks(),
     autostart: readNumber(AUTOSTART_KEY, 0) === 1,
     lastSoundId: lastUsed.soundId,
     pendingStart: null,
@@ -221,14 +267,11 @@ class SleepEngine {
   private set(patch: Partial<EngineState>) {
     const prev = this.state
     this.state = { ...prev, ...patch }
-    const { lastSoundId, timerMinutes, volume } = this.state
-    if (
-      lastSoundId !== prev.lastSoundId ||
-      timerMinutes !== prev.timerMinutes ||
-      volume !== prev.volume
-    ) {
-      saveLastUsed({ soundId: lastSoundId, timerMinutes, volume })
+    const { lastSoundId, timerMinutes, tweaks } = this.state
+    if (lastSoundId !== prev.lastSoundId || timerMinutes !== prev.timerMinutes) {
+      saveLastUsed({ soundId: lastSoundId, timerMinutes })
     }
+    if (tweaks !== prev.tweaks) writeValue(TWEAKS_KEY, JSON.stringify(tweaks))
     this.listeners.forEach((l) => l())
   }
 
@@ -247,10 +290,17 @@ class SleepEngine {
       const Ctor: AudioCtor =
         window.AudioContext ?? (window as unknown as { webkitAudioContext: AudioCtor }).webkitAudioContext
       const ctx = new Ctor({ latencyHint: 'playback' })
-      this.master = ctx.createGain()
-      this.master.gain.value = volumeToGain(this.state.volume)
+      // Sounds play at a fixed, normal level (the device volume sets loudness).
+      // A transparent peak limiter catches the rare peak when sliders push
+      // several layers up at once.
+      const limiter = ctx.createDynamicsCompressor()
+      limiter.threshold.value = -3
+      limiter.knee.value = 0
+      limiter.ratio.value = 20
+      limiter.attack.value = 0.002
+      limiter.release.value = 0.2
       this.fader = ctx.createGain()
-      this.fader.connect(this.master).connect(ctx.destination)
+      this.fader.connect(limiter).connect(ctx.destination)
       this.ctx = ctx
     }
     const ctx = this.ctx
@@ -265,14 +315,121 @@ class SleepEngine {
     return ctx
   }
 
-  private getBuffer(ctx: AudioContext, id: SoundId) {
-    let buffer = this.buffers.get(id)
-    if (!buffer) {
+  private getBuffers(ctx: AudioContext, id: SoundId) {
+    let buffers = this.buffers.get(id)
+    if (buffers) {
+      this.buffers.delete(id) // re-insert as most recently used
+    } else {
       const def = SOUNDS_BY_ID[id]
-      buffer = renderLoop(ctx, def.generator, def.loopSamples(ctx.sampleRate))
-      this.buffers.set(id, buffer)
+      // Normalise loudness on the mix at the sound's default slider positions.
+      const [a, b] = defaultTweaks(id)
+      const weights = Object.fromEntries(
+        Object.entries(def.mix(a, b).layers ?? {}).map(([name, l]) => [name, l.gain ?? 1]),
+      )
+      buffers = renderLayers(ctx, def.generator, def.loopSamples(ctx.sampleRate), weights)
     }
-    return buffer
+    this.buffers.set(id, buffers)
+    // Bound memory: each rendered sound is several MB per layer.
+    for (const key of this.buffers.keys()) {
+      if (this.buffers.size <= MAX_CACHED_SOUNDS) break
+      this.buffers.delete(key)
+    }
+    return buffers
+  }
+
+  /** Build the node graph for a sound, set to its current slider positions. */
+  private createVoice(ctx: AudioContext, id: SoundId, buffers: Record<string, AudioBuffer>): Voice {
+    const filter = (type: BiquadFilterType, frequency: number) => {
+      const f = ctx.createBiquadFilter()
+      f.type = type
+      f.frequency.value = frequency
+      return f
+    }
+    const lowShelf = filter('lowshelf', 250)
+    const highShelf = filter('highshelf', 3000)
+    const lowpass = filter('lowpass', OPEN_CUTOFF)
+    lowpass.Q.value = 0 // no resonant bump
+    const swell = ctx.createGain()
+    const gain = ctx.createGain()
+    lowShelf.connect(highShelf).connect(lowpass).connect(swell).connect(gain)
+
+    const lfo = ctx.createOscillator()
+    const lfoDepth = ctx.createGain()
+    lfoDepth.gain.value = 0
+    lfo.connect(lfoDepth).connect(swell.gain)
+
+    const layers: Record<string, LayerNodes> = {}
+    for (const [name, buffer] of Object.entries(buffers)) {
+      const source = ctx.createBufferSource()
+      source.buffer = buffer
+      source.loop = true
+      const f = filter('lowpass', OPEN_CUTOFF)
+      f.Q.value = 0
+      const g = ctx.createGain()
+      source.connect(f).connect(g).connect(lowShelf)
+      layers[name] = { source, filter: f, gain: g }
+    }
+
+    const voice: Voice = { id, layers, lowShelf, highShelf, lowpass, swell, lfo, lfoDepth, gain }
+    const [a, b] = tweaksFor(this.state.tweaks, id)
+    this.applyMix(voice, SOUNDS_BY_ID[id].mix(a, b), true)
+    return voice
+  }
+
+  /** Point every node of a voice at the given mix, smoothly unless `immediate`. */
+  private applyMix(voice: Voice, mix: Mix, immediate = false) {
+    const ctx = this.ctx!
+    const now = ctx.currentTime
+    const maxCutoff = Math.min(OPEN_CUTOFF, ctx.sampleRate / 2 - 100)
+    const to = (param: AudioParam, value: number) => {
+      if (immediate) param.value = value
+      else param.setTargetAtTime(value, now, TWEAK_SMOOTHING)
+    }
+    const cutoff = (hz: number | undefined) => Math.min(hz ?? maxCutoff, maxCutoff)
+
+    for (const [name, nodes] of Object.entries(voice.layers)) {
+      const l = mix.layers?.[name] ?? {}
+      to(nodes.gain.gain, l.gain ?? 1)
+      to(nodes.source.playbackRate, l.rate ?? 1)
+      to(nodes.filter.frequency, cutoff(l.cutoff))
+    }
+    const tilt = mix.tilt ?? 0
+    to(voice.lowShelf.gain, -tilt)
+    to(voice.highShelf.gain, tilt)
+    to(voice.lowpass.frequency, cutoff(mix.cutoff))
+    // The swell moves the level between 1 - depth and 1.
+    const depth = mix.swell?.depth ?? 0
+    to(voice.swell.gain, 1 - depth / 2)
+    to(voice.lfoDepth.gain, depth / 2)
+    to(voice.lfo.frequency, mix.swell?.rate ?? 0.1)
+  }
+
+  private startVoice(voice: Voice, at: number) {
+    for (const { source } of Object.values(voice.layers)) source.start(at)
+    voice.lfo.start(at)
+  }
+
+  private stopVoice(voice: Voice, at?: number) {
+    const stop = (node: AudioScheduledSourceNode) => {
+      try {
+        node.stop(at)
+      } catch {
+        /* already stopped */
+      }
+    }
+    Object.values(voice.layers).forEach((l) => stop(l.source))
+    stop(voice.lfo)
+  }
+
+  private disconnectVoice(voice: Voice) {
+    for (const l of Object.values(voice.layers)) {
+      l.source.disconnect()
+      l.filter.disconnect()
+      l.gain.disconnect()
+    }
+    ;[voice.lowShelf, voice.highShelf, voice.lowpass, voice.swell, voice.lfo, voice.lfoDepth, voice.gain].forEach(
+      (n) => n.disconnect(),
+    )
   }
 
   /** Bring the fader back to full volume, cancelling any fade in progress. */
@@ -289,15 +446,8 @@ class SleepEngine {
     const now = this.ctx!.currentTime
     hold(voice.gain.gain, now)
     voice.gain.gain.linearRampToValueAtTime(0, now + seconds)
-    try {
-      voice.source.stop(now + seconds + 0.05)
-    } catch {
-      /* already stopped */
-    }
-    voice.source.onended = () => {
-      voice.source.disconnect()
-      voice.gain.disconnect()
-    }
+    this.stopVoice(voice, now + seconds + 0.05)
+    voice.lfo.onended = () => this.disconnectVoice(voice)
   }
 
   private clearHandles() {
@@ -330,12 +480,11 @@ class SleepEngine {
     }
 
     const token = ++this.playToken
-    let buffer = this.buffers.get(id)
-    if (!buffer) {
+    if (!this.buffers.has(id)) {
       this.set({ loadingId: id })
       await nextFrame() // let the spinner paint before the synthesis work
-      buffer = this.getBuffer(ctx, id)
     }
+    const buffers = this.getBuffers(ctx, id)
     if (token !== this.playToken) return // superseded by another tap / stop
 
     if (resuming) {
@@ -344,17 +493,14 @@ class SleepEngine {
     }
 
     const now = ctx.currentTime
-    const gain = ctx.createGain()
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(1, now + SWITCH_SECONDS)
-    const source = ctx.createBufferSource()
-    source.buffer = buffer
-    source.loop = true
-    source.connect(gain).connect(this.fader!)
-    source.start(now)
+    const voice = this.createVoice(ctx, id, buffers)
+    voice.gain.gain.setValueAtTime(0, now)
+    voice.gain.gain.linearRampToValueAtTime(1, now + SWITCH_SECONDS)
+    voice.gain.connect(this.fader!)
+    this.startVoice(voice, now)
 
     if (this.voice) this.releaseVoice(this.voice, SWITCH_SECONDS)
-    this.voice = { id, source, gain }
+    this.voice = voice
 
     this.set({
       soundId: id,
@@ -391,7 +537,7 @@ class SleepEngine {
     }
   }
 
-  /** Play the last-used sound again (with the saved timer and volume). */
+  /** Play the last-used sound again (with the saved timer and sound settings). */
   replay() {
     const id = this.state.pendingStart ?? this.state.lastSoundId
     if (id) void this.play(id)
@@ -439,12 +585,21 @@ class SleepEngine {
     })
   }
 
-  setVolume(volume: number) {
-    const v = Math.min(1, Math.max(0, volume))
-    if (this.ctx && this.master) {
-      this.master.gain.setTargetAtTime(volumeToGain(v), this.ctx.currentTime, 0.05)
-    }
-    this.set({ volume: v })
+  /** Move one of a sound's two control sliders (0..1). Applies live if that sound is playing. */
+  setTweak(id: SoundId, index: 0 | 1, value: number) {
+    const values: TweakValues = [...tweaksFor(this.state.tweaks, id)]
+    values[index] = clamp01(value)
+    this.updateTweaks(id, values)
+  }
+
+  /** Put a sound's controls back to their defaults. */
+  resetTweaks(id: SoundId) {
+    this.updateTweaks(id, defaultTweaks(id))
+  }
+
+  private updateTweaks(id: SoundId, values: TweakValues) {
+    if (this.voice?.id === id && this.ctx) this.applyMix(this.voice, SOUNDS_BY_ID[id].mix(...values))
+    this.set({ tweaks: { ...this.state.tweaks, [id]: values } })
   }
 
   setTimerMinutes(minutes: number) {
@@ -522,13 +677,8 @@ class SleepEngine {
   private finish() {
     this.clearHandles()
     if (this.voice) {
-      try {
-        this.voice.source.stop()
-      } catch {
-        /* ignore */
-      }
-      this.voice.source.disconnect()
-      this.voice.gain.disconnect()
+      this.stopVoice(this.voice)
+      this.disconnectVoice(this.voice)
     }
     this.voice = null
     this.toIdle()

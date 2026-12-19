@@ -5,12 +5,17 @@
  * AudioBuffer, so the app needs no audio files, no network and no backend.
  *
  * A generator receives the sample rate, the number of samples to produce
- * (loop length + crossfade tail) and the loop length. It returns one
- * Float32Array per channel. `renderLoop` then folds the tail into the head
- * with an equal-power crossfade so the loop point is inaudible.
+ * (loop length + crossfade tail) and the loop length. It returns one or more
+ * named layers (e.g. "waves" and "murmur"), each with one Float32Array per
+ * channel. Layers are played as separate, synchronised loops so the sound
+ * controls can change their balance, pitch and tone while playing.
+ * `renderLayers` folds each tail into its head with an equal-power crossfade
+ * so the loop point is inaudible.
  */
 
-export type Generator = (sr: number, total: number, loopLen: number) => Float32Array[]
+export type Channels = Float32Array[]
+export type Layers = Record<string, Channels>
+export type Generator = (sr: number, total: number, loopLen: number) => Layers
 
 const CHANNELS = 2
 const CROSSFADE_SECONDS = 1.5
@@ -83,25 +88,39 @@ function onePoleHighpass(data: Float32Array, sr: number, cutoff: number): Float3
   return out
 }
 
-const perChannel = (fn: (ch: number) => Float32Array) =>
+const perChannel = (fn: (ch: number) => Float32Array): Channels =>
   Array.from({ length: CHANNELS }, (_, ch) => fn(ch))
+
+/** Like perChannel, for generators that produce several layers in one pass. */
+function perChannelLayers<K extends string>(fn: (ch: number) => Record<K, Float32Array>) {
+  const out = {} as Record<K, Channels>
+  for (let ch = 0; ch < CHANNELS; ch++) {
+    const layers = fn(ch)
+    for (const key of Object.keys(layers) as K[]) (out[key] ??= []).push(layers[key])
+  }
+  return out
+}
+
+const single = (channels: Channels): Layers => ({ main: channels })
 
 // ---------------------------------------------------------------------------
 // Sounds
 // ---------------------------------------------------------------------------
 
 export const whiteNoise: Generator = (_sr, total) =>
-  perChannel(() => Float32Array.from({ length: total }, white))
+  single(perChannel(() => Float32Array.from({ length: total }, white)))
 
-export const pinkNoise: Generator = (_sr, total) => perChannel(() => pinkChannel(total))
+export const pinkNoise: Generator = (_sr, total) => single(perChannel(() => pinkChannel(total)))
 
-export const brownNoise: Generator = (_sr, total) => perChannel(() => brownChannel(total))
+export const brownNoise: Generator = (_sr, total) => single(perChannel(() => brownChannel(total)))
 
+/** Layers: `base` (soft hiss + low rumble) and `drops` (individual droplets). */
 export const rain: Generator = (sr, total) =>
-  perChannel(() => {
-    const base = onePoleHighpass(pinkChannel(total), sr, 600)
+  perChannelLayers(() => {
+    const hiss = onePoleHighpass(pinkChannel(total), sr, 600)
     const rumble = onePoleLowpass(brownChannel(total), sr, 250)
-    const out = new Float32Array(total)
+    const base = new Float32Array(total)
+    const drops = new Float32Array(total)
     // Individual droplets: short, bright, randomly spaced noise bursts.
     const dropsPerSecond = 90
     const p = dropsPerSecond / sr
@@ -116,9 +135,10 @@ export const rain: Generator = (sr, total) =>
       env *= decay
       const drop = white() * env
       hpState += 0.25 * (drop - hpState)
-      out[i] = base[i] * 0.55 + (drop - hpState) * 0.9 + rumble[i] * 1.2
+      base[i] = hiss[i] * 0.55 + rumble[i] * 1.2
+      drops[i] = (drop - hpState) * 0.9
     }
-    return out
+    return { base, drops }
   })
 
 interface Wave {
@@ -170,10 +190,13 @@ function surf(total: number, env: Float32Array, hiss = 2.2, body = 0.9) {
 
 export const ocean: Generator = (sr, total) => {
   const { env } = waveTrain(sr, total, 7, 12)
-  return perChannel(() => surf(total, env))
+  return single(perChannel(() => surf(total, env)))
 }
 
-/** Deep, slow waves over a soft murmuring bed and pebbles rustling in the backwash. */
+/**
+ * Deep, slow waves over a soft murmuring bed and pebbles rustling in the backwash.
+ * Layers: `waves` (surf + rustle, which follows the waves) and `murmur`.
+ */
 export const oceanMurmur: Generator = (sr, total) => {
   const { env, waves } = waveTrain(sr, total, 9, 14)
   const murmurLevel = onePoleLowpass(wander(sr, total, 0.35), sr, 0.4)
@@ -189,10 +212,10 @@ export const oceanMurmur: Generator = (sr, total) => {
     }
   }
 
-  return perChannel(() => {
+  return perChannelLayers(() => {
     const waveLayer = surf(total, env, 1.6, 1.0)
     const bed = pinkChannel(total)
-    const out = new Float32Array(total)
+    const murmur = new Float32Array(total)
     let low = 0
     let band = 0
     let grain = 0
@@ -205,7 +228,7 @@ export const oceanMurmur: Generator = (sr, total) => {
       low += f * band
       const high = bed[i] - low - 0.7 * band
       band += f * high
-      const murmur = band * (0.45 + 0.55 * murmurLevel[i])
+      murmur[i] = band * (0.45 + 0.55 * murmurLevel[i]) * 0.9
 
       // Rustle: dense tiny grains, like sand and pebbles rolling.
       if (Math.random() < (rustleEnv[i] * 1400) / sr) {
@@ -217,9 +240,9 @@ export const oceanMurmur: Generator = (sr, total) => {
       hp += 0.3 * (g - hp)
       lp += 0.55 * (g - hp - lp)
 
-      out[i] = waveLayer[i] + murmur * 0.9 + lp * 0.8
+      waveLayer[i] += lp * 0.8
     }
-    return out
+    return { waves: waveLayer, murmur }
   })
 }
 
@@ -231,7 +254,10 @@ interface Bubble {
   chirp: number
 }
 
-/** Short waves breaking on a beach: splash, foam fizzing up the sand, backwash. */
+/**
+ * Short waves breaking on a beach: splash, foam fizzing up the sand, backwash.
+ * Layers: `swell` (the waves), `splash` (splash + foam hiss) and `fizz` (bubbles).
+ */
 export const shoreline: Generator = (sr, total) => {
   const { env, waves } = waveTrain(sr, total, 6, 9, 0.08)
   const splash = new Float32Array(total)
@@ -253,14 +279,17 @@ export const shoreline: Generator = (sr, total) => {
     }
   }
 
-  return perChannel(() => {
+  return perChannelLayers(() => {
     const swell = surf(total, env, 1.2, 0.8)
-    const out = new Float32Array(total)
+    const splashOut = new Float32Array(total)
+    const fizzOut = new Float32Array(total)
     const bubbles: Bubble[] = []
     let sLp = 0
     let sHp = 0
     let fHp = 0
     for (let i = 0; i < total; i++) {
+      swell[i] *= 0.8
+
       // Splash: broadband noise burst, top end softened.
       const n = white()
       sHp += 0.1 * (n - sHp)
@@ -271,6 +300,7 @@ export const shoreline: Generator = (sr, total) => {
       const m = white()
       fHp += 0.35 * (m - fHp)
       const foam = (m - fHp) * wash[i] * 0.35
+      splashOut[i] = splashSig + foam
 
       // Fizz: tiny bubbles popping, each a short rising blip.
       if (bubbles.length < 40 && Math.random() < (wash[i] * 900) / sr) {
@@ -294,20 +324,22 @@ export const shoreline: Generator = (sr, total) => {
           bubbles.pop()
         }
       }
-
-      out[i] = swell[i] * 0.8 + splashSig + foam + fizz
+      fizzOut[i] = fizz
     }
-    return out
+    return { swell, splash: splashOut, fizz: fizzOut }
   })
 }
 
-/** Cozy fire: low roar with a gentle flicker, crackles and the odd pop. */
+/**
+ * Cozy fire: low roar with a gentle flicker, crackles and the odd pop.
+ * Layers: `roar` (the flames) and `crackle` (crackles, pops and a little hiss).
+ */
 export const fireplace: Generator = (sr, total) => {
   const flicker = onePoleLowpass(wander(sr, total, 2), sr, 3)
-  return perChannel(() => {
+  return perChannelLayers(() => {
     const roar = onePoleLowpass(brownChannel(total), sr, 420)
     const hiss = onePoleHighpass(pinkChannel(total), sr, 3000)
-    const out = new Float32Array(total)
+    const crackle = new Float32Array(total)
     let burst = 0
     const burstDecay = Math.exp(-1 / (sr * 0.3))
     let crack = 0
@@ -336,52 +368,62 @@ export const fireplace: Generator = (sr, total) => {
       pop *= popDecay
       popLp += 0.2 * (white() * pop - popLp)
 
-      out[i] = roar[i] * (0.65 + 0.5 * flicker[i]) + hiss[i] * 0.03 + (c - hp) * 0.7 + popLp * 1.2
+      roar[i] *= 0.65 + 0.5 * flicker[i]
+      crackle[i] = hiss[i] * 0.03 + (c - hp) * 0.7 + popLp * 1.2
     }
-    return out
+    return { roar, crackle }
   })
 }
 
 export const wind: Generator = (sr, total) => {
   const centre = wander(sr, total, 0.25)
   const gust = onePoleLowpass(wander(sr, total, 0.4), sr, 0.5)
-  return perChannel(() => {
-    const src = pinkChannel(total)
-    const out = new Float32Array(total)
-    let low = 0
-    let band = 0
-    const q = 0.35
-    for (let i = 0; i < total; i++) {
-      const fc = 180 + centre[i] * 700
-      const f = 2 * Math.sin((Math.PI * fc) / sr)
-      low += f * band
-      const high = src[i] - low - q * band
-      band += f * high
-      out[i] = band * (0.35 + gust[i] * 0.9)
-    }
-    return out
-  })
+  return single(
+    perChannel(() => {
+      const src = pinkChannel(total)
+      const out = new Float32Array(total)
+      let low = 0
+      let band = 0
+      const q = 0.35
+      for (let i = 0; i < total; i++) {
+        const fc = 180 + centre[i] * 700
+        const f = 2 * Math.sin((Math.PI * fc) / sr)
+        low += f * band
+        const high = src[i] - low - q * band
+        band += f * high
+        out[i] = band * (0.35 + gust[i] * 0.9)
+      }
+      return out
+    }),
+  )
 }
 
+/** Layers: `air` (the moving air with blade flutter) and `hum` (motor hum). */
 export const fan: Generator = (sr, total) =>
-  perChannel(() => {
+  perChannelLayers(() => {
     const body = onePoleLowpass(brownChannel(total), sr, 900)
     const air = onePoleLowpass(pinkChannel(total), sr, 1800)
-    const out = new Float32Array(total)
+    const airOut = new Float32Array(total)
+    const hum = new Float32Array(total)
     const bladeHz = 14
     const humHz = 98
+    const w = 2 * Math.PI * humHz
     for (let i = 0; i < total; i++) {
       const t = i / sr
       const blade = 1 + 0.06 * Math.sin(2 * Math.PI * bladeHz * t)
-      const hum = Math.sin(2 * Math.PI * humHz * t) * 0.015
-      out[i] = (body[i] * 1.4 + air[i] * 0.25) * blade + hum
+      airOut[i] = (body[i] * 1.4 + air[i] * 0.25) * blade
+      // A few harmonics so the hum is audible on small phone speakers too.
+      hum[i] =
+        (Math.sin(w * t) + 0.5 * Math.sin(2 * w * t) + 0.3 * Math.sin(3 * w * t) + 0.15 * Math.sin(4 * w * t)) *
+        0.018
     }
-    return out
+    return { air: airOut, hum }
   })
 
 /** Womb-like heartbeat at ~66 bpm. Loop length is a whole number of beats. */
 export const heartbeatPeriod = (sr: number) => Math.round((sr * 60) / 66)
 
+/** Layers: `beat` (the heartbeat) and `whoosh` (womb whoosh, pulsing with the beat). */
 export const heartbeat: Generator = (sr, total) => {
   const period = heartbeatPeriod(sr)
   const thump = (t: number, freq: number, amp: number) => {
@@ -390,15 +432,17 @@ export const heartbeat: Generator = (sr, total) => {
     const f = freq * (1 - t * 1.2)
     return Math.sin(2 * Math.PI * f * t) * env * amp
   }
-  return perChannel(() => {
-    const whoosh = onePoleLowpass(brownChannel(total), sr, 350)
-    const out = new Float32Array(total)
+  return perChannelLayers(() => {
+    const whooshSrc = onePoleLowpass(brownChannel(total), sr, 350)
+    const beat = new Float32Array(total)
+    const whoosh = new Float32Array(total)
     for (let i = 0; i < total; i++) {
       const t = (i % period) / sr
-      const beat = thump(t, 55, 1) + thump(t - 0.3, 48, 0.7)
-      out[i] = beat * 0.5 + whoosh[i] * 1.1 * (1 + beat * 0.6)
+      const b = thump(t, 55, 1) + thump(t - 0.3, 48, 0.7)
+      beat[i] = b * 0.5
+      whoosh[i] = whooshSrc[i] * 1.1 * (1 + b * 0.6)
     }
-    return out
+    return { beat, whoosh }
   })
 }
 
@@ -407,56 +451,80 @@ export const shushPeriod = (sr: number) => Math.round(sr * 1.8)
 
 export const shush: Generator = (sr, total) => {
   const period = shushPeriod(sr)
-  return perChannel(() => {
-    const src = Float32Array.from({ length: total }, white)
-    const out = new Float32Array(total)
-    let low = 0
-    let band = 0
-    const f = 2 * Math.sin((Math.PI * 2600) / sr)
-    const q = 1.1
-    for (let i = 0; i < total; i++) {
-      low += f * band
-      const high = src[i] - low - q * band
-      band += f * high
-      const t = (i % period) / period
-      const env = 0.25 + 0.75 * Math.pow(Math.sin(Math.PI * Math.min(1, t / 0.75)), 2)
-      out[i] = (band * 0.8 + high * 0.15) * env
-    }
-    return out
-  })
+  return single(
+    perChannel(() => {
+      const src = Float32Array.from({ length: total }, white)
+      const out = new Float32Array(total)
+      let low = 0
+      let band = 0
+      const f = 2 * Math.sin((Math.PI * 2600) / sr)
+      const q = 1.1
+      for (let i = 0; i < total; i++) {
+        low += f * band
+        const high = src[i] - low - q * band
+        band += f * high
+        const t = (i % period) / period
+        const env = 0.25 + 0.75 * Math.pow(Math.sin(Math.PI * Math.min(1, t / 0.75)), 2)
+        out[i] = (band * 0.8 + high * 0.15) * env
+      }
+      return out
+    }),
+  )
 }
 
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
 
-export function renderLoop(
+/**
+ * Render a generator into one seamless looping AudioBuffer per layer.
+ *
+ * @param weights Default gain of each layer. Loudness is normalised on the mix
+ *   at these gains, so every sound plays at a similar level with its controls
+ *   at their defaults. The same gain is applied to all layers so their
+ *   balance is kept.
+ */
+export function renderLayers(
   ctx: BaseAudioContext,
   generator: Generator,
   loopSamples: number,
-): AudioBuffer {
+  weights: Record<string, number> = {},
+): Record<string, AudioBuffer> {
   const sr = ctx.sampleRate
   const fade = Math.floor(sr * CROSSFADE_SECONDS)
-  const channels = generator(sr, loopSamples + fade, loopSamples)
+  const layers = generator(sr, loopSamples + fade, loopSamples)
+  const names = Object.keys(layers)
 
   // Equal-power crossfade: fold the tail into the head.
-  for (const data of channels) {
-    for (let i = 0; i < fade; i++) {
-      const x = (i / fade) * (Math.PI / 2)
-      data[i] = data[i] * Math.sin(x) + data[loopSamples + i] * Math.cos(x)
+  for (const name of names) {
+    for (const data of layers[name]) {
+      for (let i = 0; i < fade; i++) {
+        const x = (i / fade) * (Math.PI / 2)
+        data[i] = data[i] * Math.sin(x) + data[loopSamples + i] * Math.cos(x)
+      }
     }
   }
 
-  // Loudness-normalise so every sound plays at a similar level.
+  // Loudness-normalise the default mix.
   let sum = 0
-  for (const data of channels) for (let i = 0; i < loopSamples; i++) sum += data[i] * data[i]
-  const rms = Math.sqrt(sum / (loopSamples * channels.length)) || 1
+  for (let ch = 0; ch < CHANNELS; ch++) {
+    for (let i = 0; i < loopSamples; i++) {
+      let x = 0
+      for (const name of names) x += layers[name][ch][i] * (weights[name] ?? 1)
+      sum += x * x
+    }
+  }
+  const rms = Math.sqrt(sum / (loopSamples * CHANNELS)) || 1
   const gain = TARGET_RMS / rms
 
-  const buffer = ctx.createBuffer(channels.length, loopSamples, sr)
-  channels.forEach((data, ch) => {
-    const out = buffer.getChannelData(ch)
-    for (let i = 0; i < loopSamples; i++) out[i] = Math.tanh(data[i] * gain) // soft clip
-  })
-  return buffer
+  const buffers: Record<string, AudioBuffer> = {}
+  for (const name of names) {
+    const buffer = ctx.createBuffer(CHANNELS, loopSamples, sr)
+    layers[name].forEach((data, ch) => {
+      const out = buffer.getChannelData(ch)
+      for (let i = 0; i < loopSamples; i++) out[i] = Math.tanh(data[i] * gain) // soft clip
+    })
+    buffers[name] = buffer
+  }
+  return buffers
 }

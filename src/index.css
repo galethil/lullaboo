@@ -90,14 +90,14 @@
     color: transparent;
   }
 
-  /* Volume slider */
+  /* Sound-control sliders, tinted with the sound's colours (--c1, --c2) */
   .range {
     -webkit-appearance: none;
     appearance: none;
     height: 10px;
     border-radius: 999px;
     background:
-      linear-gradient(90deg, #f9a8d4, #c4b5fd 50%, #7dd3fc) 0 / var(--val, 50%) 100% no-repeat,
+      linear-gradient(90deg, var(--c1, #f9a8d4), var(--c2, #7dd3fc)) 0 / var(--val, 50%) 100% no-repeat,
       rgb(255 255 255 / 0.1);
     outline: none;
   }
