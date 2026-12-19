@@ -39,6 +39,7 @@ src/
   audio/sounds.ts       sound catalogue (name, icon, colours, generator)
   audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, volume
   audio/autostart.ts    last-used tracking and autostart after 10+ min away
+  audio/keepAlive.ts    silent <audio> loop that keeps playback alive in the background
   components/           NightSky, NowPlaying, SoundTile, TimerPicker, VolumeControl
   App.tsx               the single screen
 ```
@@ -47,5 +48,6 @@ Tunable constants are in `src/audio/engine.ts`: `MANUAL_FADE_SECONDS` (15) and `
 
 ## Notes
 
-- **iOS:** add the app to the Home Screen for the full-screen PWA. On iOS 17+ the app asks for the `playback` audio session, so sound plays with the silent switch on. Whether audio keeps playing with the screen locked depends on the iOS version, so keep the screen on (dimmed) to be safe.
+- **Background / lock-screen playback:** mobile browsers keep a backgrounded page running only while it plays media through an `<audio>` element; Web Audio alone gets suspended after a few seconds. So while a sound plays, `src/audio/keepAlive.ts` also loops a near-silent `<audio>` track that's generated in code. Android then treats Lullaboo as a media player and keeps playing, with media-notification and lock-screen controls (pause = 15 s fade-out, play = replay the last sound).
+- **iOS:** add the app to the Home Screen for the full-screen PWA. Sound plays with the silent switch on (via the `playback` audio session and the keep-alive track). Background playback depends on the iOS version, so keeping the screen on (dimmed) is the safest option.
 - Installing the app and the service worker need HTTPS (or `localhost`).

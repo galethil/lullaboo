@@ -1,4 +1,5 @@
 import { renderLoop } from './generators'
+import { keepAlive } from './keepAlive'
 import { SOUNDS_BY_ID, type SoundId } from './sounds'
 
 /** Length of the "Fade out" button's fade. */
@@ -283,6 +284,7 @@ class SleepEngine {
 
   async play(id: SoundId) {
     const ctx = this.ensureContext()
+    keepAlive.start() // keeps playback alive in the background (see keepAlive.ts)
     const resuming = this.state.status !== 'playing'
     if (this.state.pendingStart) this.set({ pendingStart: null })
 
@@ -346,12 +348,17 @@ class SleepEngine {
     const id = this.state.lastSoundId
     if (!id || this.state.status !== 'idle' || this.state.pendingStart) return
     const ctx = this.ensureContext()
+    keepAlive.start() // may be refused without a gesture; play() retries on tap
     if (ctx.state !== 'running') {
       await Promise.race([ctx.resume().catch(() => {}), sleep(700)])
     }
     if (this.state.status !== 'idle') return // user got there first
-    if (ctx.state === 'running') await this.play(id)
-    else this.set({ pendingStart: id })
+    if (ctx.state === 'running') {
+      await this.play(id)
+    } else {
+      keepAlive.stop()
+      this.set({ pendingStart: id })
+    }
   }
 
   /** Play the last-used sound again (with the saved timer and volume). */
@@ -496,7 +503,8 @@ class SleepEngine {
       fadeFromTimer: false,
       timerEndsAt: null,
     })
-    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'
+    keepAlive.stop()
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'
   }
 
   private updateMediaSession() {
@@ -512,7 +520,7 @@ class SleepEngine {
       ms.playbackState = 'playing'
       ms.setActionHandler('pause', () => this.fadeOut())
       ms.setActionHandler('stop', () => this.stopNow())
-      ms.setActionHandler('play', () => void this.play(id))
+      ms.setActionHandler('play', () => this.replay())
     } catch {
       /* not supported */
     }
