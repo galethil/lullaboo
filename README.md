@@ -1,0 +1,43 @@
+# Lullaboo 🌙
+
+A one-screen PWA for parents that plays soothing sleep sounds for kids: white, pink and brown noise, rain, ocean, wind, fan, heartbeat and shush.
+
+- **Fully offline, no backend.** Every sound is synthesised on the device with the Web Audio API into a seamless loop, so the app ships no audio files. A service worker precaches the app shell.
+- **Sleep timer** (15 min – 3 h). When it runs out, the sound fades away over the last 2 minutes. The fade is scheduled on the audio clock, so it stays on time even when the browser throttles background tabs.
+- **Fade out**: lowers the volume continuously to silence over 15 s.
+- **Stop now**: stops at once (with a 0.2 s ramp so it doesn't click).
+- Tap another sound to crossfade to it. Tap the active sound while it's fading to bring it back.
+- Volume and timer choice are saved in `localStorage`.
+
+## Stack
+
+Vite · React 19 · TypeScript · Tailwind CSS v4 · vite-plugin-pwa (Workbox) · lucide-react · Nunito (self-hosted)
+
+## Scripts
+
+```bash
+npm install
+npm run dev                  # dev server (service worker disabled in dev)
+npm run build                # type-check + production build with service worker
+npm run preview              # serve the production build, to test install/offline
+npm run lint                 # oxlint
+npm run generate-pwa-assets  # regenerate PNG icons from public/icon.svg
+```
+
+## Project layout
+
+```
+src/
+  audio/generators.ts   procedural sound synthesis + seamless loop rendering
+  audio/sounds.ts       sound catalogue (name, icon, colours, generator)
+  audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, volume
+  components/           NightSky, NowPlaying, SoundTile, TimerPicker, VolumeControl
+  App.tsx               the single screen
+```
+
+Tunable constants are in `src/audio/engine.ts`: `MANUAL_FADE_SECONDS` (15) and `TIMER_FADE_SECONDS` (120).
+
+## Notes
+
+- **iOS:** add the app to the Home Screen for the full-screen PWA. On iOS 17+ the app asks for the `playback` audio session, so sound plays with the silent switch on. Whether audio keeps playing with the screen locked depends on the iOS version, so keep the screen on (dimmed) to be safe.
+- Installing the app and the service worker need HTTPS (or `localhost`).

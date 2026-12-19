@@ -1,0 +1,422 @@
+import { renderLoop } from './generators'
+import { SOUNDS_BY_ID, type SoundId } from './sounds'
+
+/** Length of the "Fade out" button's fade. */
+export const MANUAL_FADE_SECONDS = 15
+/** When the sleep timer runs out, the sound fades away over this long. */
+export const TIMER_FADE_SECONDS = 120
+/** Crossfade when switching between sounds. */
+const SWITCH_SECONDS = 1.5
+/** Short ramp used by "Stop now" so it doesn't click. */
+const STOP_NOW_SECONDS = 0.2
+
+const VOLUME_KEY = 'lullaboo:volume'
+const TIMER_KEY = 'lullaboo:timer'
+
+export type Status = 'idle' | 'playing' | 'fading'
+
+export interface EngineState {
+  soundId: SoundId | null
+  status: Status
+  /** Sound currently being synthesised (first play of each sound takes a moment). */
+  loadingId: SoundId | null
+  /** Wall-clock ms when the current fade-out completes. */
+  fadeEndsAt: number | null
+  /** Duration of the current fade in seconds. */
+  fadeSeconds: number | null
+  /** True when the current fade was started by the sleep timer. */
+  fadeFromTimer: boolean
+  /** Wall-clock ms when the sleep timer will have fully stopped playback. */
+  timerEndsAt: number | null
+  /** Selected sleep-timer length (0 = off). Persisted. */
+  timerMinutes: number
+  /** 0..1, persisted. */
+  volume: number
+}
+
+interface Voice {
+  id: SoundId
+  source: AudioBufferSourceNode
+  gain: GainNode
+}
+
+type AudioCtor = typeof AudioContext
+
+function readNumber(key: string, fallback: number) {
+  try {
+    const raw = localStorage.getItem(key)
+    const n = raw == null ? NaN : Number(raw)
+    return Number.isFinite(n) ? n : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeNumber(key: string, value: number) {
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    /* private mode etc. */
+  }
+}
+
+/** Freeze an AudioParam at its current value, discarding any scheduled automation. */
+function hold(param: AudioParam, at: number) {
+  const value = param.value
+  param.cancelScheduledValues(at)
+  param.setValueAtTime(value, at)
+  return value
+}
+
+/**
+ * Smooth fade curve: raised-cosine squared. Starts and ends with zero slope
+ * so the fade is never perceived as a sudden drop; loudness falls steadily.
+ */
+function fadeCurve(from: number, points = 512) {
+  const curve = new Float32Array(points)
+  for (let i = 0; i < points; i++) {
+    const t = i / (points - 1)
+    const c = (1 + Math.cos(Math.PI * t)) / 2
+    curve[i] = from * c * c
+  }
+  return curve
+}
+
+const volumeToGain = (v: number) => v * v
+
+const nextFrame = () =>
+  new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+
+class SleepEngine {
+  private ctx: AudioContext | null = null
+  private master: GainNode | null = null // user volume
+  private fader: GainNode | null = null // fade-outs (manual + timer)
+  private voice: Voice | null = null
+  private buffers = new Map<SoundId, AudioBuffer>()
+  private handles: ReturnType<typeof setTimeout>[] = []
+  private playToken = 0
+  private listeners = new Set<() => void>()
+  private timerFadeStartsAt: number | null = null
+
+  private state: EngineState = {
+    soundId: null,
+    status: 'idle',
+    loadingId: null,
+    fadeEndsAt: null,
+    fadeSeconds: null,
+    fadeFromTimer: false,
+    timerEndsAt: null,
+    timerMinutes: readNumber(TIMER_KEY, 45),
+    volume: Math.min(1, Math.max(0, readNumber(VOLUME_KEY, 0.6))),
+  }
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') this.reconcile()
+      })
+    }
+  }
+
+  // ----- store API (for useSyncExternalStore) -----
+
+  getState = () => this.state
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private set(patch: Partial<EngineState>) {
+    this.state = { ...this.state, ...patch }
+    this.listeners.forEach((l) => l())
+  }
+
+  // ----- audio graph -----
+
+  /** Must be called synchronously from a user gesture (iOS unlock). */
+  private ensureContext(): AudioContext {
+    if (!this.ctx) {
+      // iOS 17+: play even with the silent switch on, and keep playing in background.
+      const nav = navigator as Navigator & { audioSession?: { type: string } }
+      try {
+        if (nav.audioSession) nav.audioSession.type = 'playback'
+      } catch {
+        /* ignore */
+      }
+      const Ctor: AudioCtor =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext: AudioCtor }).webkitAudioContext
+      const ctx = new Ctor({ latencyHint: 'playback' })
+      this.master = ctx.createGain()
+      this.master.gain.value = volumeToGain(this.state.volume)
+      this.fader = ctx.createGain()
+      this.fader.connect(this.master).connect(ctx.destination)
+      this.ctx = ctx
+
+      // Unlock trick for older iOS: play a single silent sample inside the gesture.
+      const unlock = ctx.createBufferSource()
+      unlock.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+      unlock.connect(ctx.destination)
+      unlock.start()
+    }
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {})
+    return this.ctx
+  }
+
+  private getBuffer(ctx: AudioContext, id: SoundId) {
+    let buffer = this.buffers.get(id)
+    if (!buffer) {
+      const def = SOUNDS_BY_ID[id]
+      buffer = renderLoop(ctx, def.generator, def.loopSamples(ctx.sampleRate))
+      this.buffers.set(id, buffer)
+    }
+    return buffer
+  }
+
+  /** Bring the fader back to full volume, cancelling any fade in progress. */
+  private restoreFader(seconds = 0.8) {
+    const ctx = this.ctx!
+    const g = this.fader!.gain
+    const now = ctx.currentTime
+    const current = hold(g, now)
+    if (current < 0.999) g.linearRampToValueAtTime(1, now + seconds)
+    return now + seconds
+  }
+
+  private releaseVoice(voice: Voice, seconds: number) {
+    const now = this.ctx!.currentTime
+    hold(voice.gain.gain, now)
+    voice.gain.gain.linearRampToValueAtTime(0, now + seconds)
+    try {
+      voice.source.stop(now + seconds + 0.05)
+    } catch {
+      /* already stopped */
+    }
+    voice.source.onended = () => {
+      voice.source.disconnect()
+      voice.gain.disconnect()
+    }
+  }
+
+  private clearHandles() {
+    this.handles.forEach(clearTimeout)
+    this.handles = []
+    this.timerFadeStartsAt = null
+  }
+
+  private after(ms: number, fn: () => void) {
+    this.handles.push(setTimeout(fn, Math.max(0, ms)))
+  }
+
+  // ----- public controls -----
+
+  async play(id: SoundId) {
+    const ctx = this.ensureContext()
+    const resuming = this.state.status !== 'playing'
+
+    if (this.voice?.id === id && this.state.status !== 'idle') {
+      // Tapping the active sound while it is fading brings it back.
+      if (this.state.status === 'fading') {
+        this.clearHandles()
+        this.restoreFader()
+        this.set({ status: 'playing', fadeEndsAt: null, fadeSeconds: null, fadeFromTimer: false })
+        this.armTimer()
+      }
+      return
+    }
+
+    const token = ++this.playToken
+    let buffer = this.buffers.get(id)
+    if (!buffer) {
+      this.set({ loadingId: id })
+      await nextFrame() // let the spinner paint before the synthesis work
+      buffer = this.getBuffer(ctx, id)
+    }
+    if (token !== this.playToken) return // superseded by another tap / stop
+
+    if (resuming) {
+      this.clearHandles()
+      this.restoreFader()
+    }
+
+    const now = ctx.currentTime
+    const gain = ctx.createGain()
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(1, now + SWITCH_SECONDS)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    source.connect(gain).connect(this.fader!)
+    source.start(now)
+
+    if (this.voice) this.releaseVoice(this.voice, SWITCH_SECONDS)
+    this.voice = { id, source, gain }
+
+    this.set({
+      soundId: id,
+      status: 'playing',
+      loadingId: null,
+      fadeEndsAt: null,
+      fadeSeconds: null,
+      fadeFromTimer: false,
+    })
+    if (resuming) this.armTimer()
+    this.updateMediaSession()
+  }
+
+  /** Stop immediately (with a tiny de-click ramp). */
+  stopNow() {
+    this.playToken++
+    this.clearHandles()
+    if (this.voice) this.releaseVoice(this.voice, STOP_NOW_SECONDS)
+    this.voice = null
+    this.toIdle()
+  }
+
+  /** Continuously lower the volume to silence, then stop. */
+  fadeOut(seconds = MANUAL_FADE_SECONDS) {
+    if (!this.ctx || !this.voice || this.state.status === 'idle') return
+    this.playToken++
+    this.clearHandles()
+    this.startFade(seconds, this.ctx.currentTime + 0.02)
+    this.after(seconds * 1000 + 150, () => this.finish())
+    this.set({
+      status: 'fading',
+      fadeEndsAt: Date.now() + seconds * 1000,
+      fadeSeconds: seconds,
+      fadeFromTimer: false,
+      timerEndsAt: null,
+    })
+  }
+
+  setVolume(volume: number) {
+    const v = Math.min(1, Math.max(0, volume))
+    writeNumber(VOLUME_KEY, v)
+    if (this.ctx && this.master) {
+      this.master.gain.setTargetAtTime(volumeToGain(v), this.ctx.currentTime, 0.05)
+    }
+    this.set({ volume: v })
+  }
+
+  setTimerMinutes(minutes: number) {
+    writeNumber(TIMER_KEY, minutes)
+    this.set({ timerMinutes: minutes })
+    if (!this.ctx || !this.voice) return
+    if (this.state.status === 'playing') {
+      this.clearHandles()
+      this.armTimer()
+    } else if (this.state.status === 'fading' && this.state.fadeFromTimer) {
+      // Little one still awake? Changing the timer mid-fade restarts it.
+      this.clearHandles()
+      this.restoreFader()
+      this.set({ status: 'playing', fadeEndsAt: null, fadeSeconds: null, fadeFromTimer: false })
+      this.armTimer()
+    }
+  }
+
+  // ----- internals -----
+
+  private startFade(seconds: number, at: number) {
+    const g = this.fader!.gain
+    const from = hold(g, this.ctx!.currentTime)
+    g.setValueCurveAtTime(fadeCurve(Math.max(from, 0.0001)), at, seconds)
+  }
+
+  /**
+   * Schedule the sleep-timer fade directly on the audio clock. This keeps it
+   * accurate even when the browser throttles JS timers in the background.
+   */
+  private armTimer() {
+    const minutes = this.state.timerMinutes
+    if (!minutes || !this.ctx || !this.voice) {
+      this.set({ timerEndsAt: null })
+      return
+    }
+    const total = minutes * 60
+    const fadeLen = Math.min(TIMER_FADE_SECONDS, total / 2)
+    const rampEnd = this.restoreFader()
+    const fadeAt = Math.max(rampEnd + 0.05, this.ctx.currentTime + total - fadeLen)
+    const g = this.fader!.gain
+    g.setValueAtTime(1, fadeAt)
+    g.setValueCurveAtTime(fadeCurve(1), fadeAt + 0.01, fadeLen)
+
+    const startsInMs = (fadeAt - this.ctx.currentTime) * 1000
+    const endsAt = Date.now() + startsInMs + fadeLen * 1000
+    this.timerFadeStartsAt = Date.now() + startsInMs
+    this.after(startsInMs, () => this.enterTimerFade())
+    this.after(startsInMs + fadeLen * 1000 + 150, () => this.finish())
+    this.set({ timerEndsAt: endsAt })
+  }
+
+  private enterTimerFade() {
+    const { timerEndsAt } = this.state
+    if (this.state.status !== 'playing' || timerEndsAt == null) return
+    this.set({
+      status: 'fading',
+      fadeEndsAt: timerEndsAt,
+      fadeSeconds: Math.min(TIMER_FADE_SECONDS, (this.state.timerMinutes * 60) / 2),
+      fadeFromTimer: true,
+    })
+  }
+
+  /** Catch up after the tab was hidden and timers were throttled. */
+  private reconcile() {
+    const now = Date.now()
+    const { status, timerEndsAt, fadeEndsAt } = this.state
+    if (status === 'idle') return
+    if ((fadeEndsAt && now >= fadeEndsAt) || (timerEndsAt && now >= timerEndsAt)) {
+      this.finish()
+    } else if (status === 'playing' && this.timerFadeStartsAt && now >= this.timerFadeStartsAt) {
+      this.enterTimerFade()
+    }
+  }
+
+  private finish() {
+    this.clearHandles()
+    if (this.voice) {
+      try {
+        this.voice.source.stop()
+      } catch {
+        /* ignore */
+      }
+      this.voice.source.disconnect()
+      this.voice.gain.disconnect()
+    }
+    this.voice = null
+    this.toIdle()
+  }
+
+  private toIdle() {
+    this.set({
+      soundId: null,
+      status: 'idle',
+      loadingId: null,
+      fadeEndsAt: null,
+      fadeSeconds: null,
+      fadeFromTimer: false,
+      timerEndsAt: null,
+    })
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'
+  }
+
+  private updateMediaSession() {
+    if (!('mediaSession' in navigator) || !this.voice) return
+    const ms = navigator.mediaSession
+    const id = this.voice.id
+    try {
+      ms.metadata = new MediaMetadata({
+        title: `${SOUNDS_BY_ID[id].name} sounds`,
+        artist: 'Lullaboo',
+        artwork: [{ src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' }],
+      })
+      ms.playbackState = 'playing'
+      ms.setActionHandler('pause', () => this.fadeOut())
+      ms.setActionHandler('stop', () => this.stopNow())
+      ms.setActionHandler('play', () => void this.play(id))
+    } catch {
+      /* not supported */
+    }
+  }
+}
+
+export const engine = new SleepEngine()

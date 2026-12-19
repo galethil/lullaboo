@@ -1,0 +1,161 @@
+import { Moon, Square, Sunset } from 'lucide-react'
+import type { CSSProperties } from 'react'
+import { MANUAL_FADE_SECONDS, type EngineState } from '../audio/engine'
+import { SOUNDS_BY_ID } from '../audio/sounds'
+import { formatClock } from '../lib/format'
+
+interface Props {
+  state: EngineState
+  now: number
+  onFadeOut: () => void
+  onStopNow: () => void
+}
+
+const R = 46
+const CIRC = 2 * Math.PI * R
+
+export function NowPlaying({ state, now, onFadeOut, onStopNow }: Props) {
+  const { status, soundId, fadeEndsAt, fadeSeconds, fadeFromTimer, timerEndsAt, timerMinutes } = state
+  const sound = soundId ? SOUNDS_BY_ID[soundId] : null
+  const active = status !== 'idle' && sound
+  const fading = status === 'fading'
+  const [c1, c2] = sound?.colors ?? ['#c4b5fd', '#f9a8d4']
+  const Icon = sound?.icon ?? Moon
+
+  // Ring progress: remaining share of the fade, or of the sleep timer.
+  let progress = 0
+  if (fading && fadeEndsAt && fadeSeconds) {
+    progress = Math.max(0, (fadeEndsAt - now) / (fadeSeconds * 1000))
+  } else if (status === 'playing' && timerEndsAt && timerMinutes) {
+    progress = Math.max(0, (timerEndsAt - now) / (timerMinutes * 60_000))
+  }
+  const showRing = Boolean(active && (fading || timerEndsAt))
+
+  let title = 'Ready to snooze'
+  let subtitle = 'Tap a sound below to start'
+  if (active && sound) {
+    title = sound.name
+    if (fading && fadeEndsAt) {
+      subtitle = `${fadeFromTimer ? 'Drifting off' : 'Fading out'} · ${formatClock(fadeEndsAt - now)}`
+    } else if (timerEndsAt) {
+      subtitle = `Sleep timer · ${formatClock(timerEndsAt - now)}`
+    } else {
+      subtitle = 'Playing until you stop it'
+    }
+  }
+
+  const style = { '--c1': c1, '--c2': c2 } as CSSProperties
+
+  return (
+    <section style={style} className="glass relative overflow-hidden rounded-[2rem] p-5">
+      {/* tint wash */}
+      <div
+        className={`pointer-events-none absolute -top-16 -left-10 h-48 w-48 rounded-full blur-3xl transition-all duration-[2000ms] ${
+          active ? 'opacity-40' : 'opacity-15'
+        }`}
+        style={{ background: 'var(--c1)' }}
+      />
+
+      <div className="relative flex items-center gap-4">
+        {/* Orb with progress ring */}
+        <div className="relative h-[84px] w-[84px] shrink-0">
+          <svg viewBox="0 0 100 100" className="absolute inset-0 -rotate-90">
+            <defs>
+              <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor={c1} />
+                <stop offset="100%" stopColor={c2} />
+              </linearGradient>
+            </defs>
+            <circle cx="50" cy="50" r={R} fill="none" stroke="rgb(255 255 255 / 0.08)" strokeWidth="4" />
+            <circle
+              cx="50"
+              cy="50"
+              r={R}
+              fill="none"
+              stroke="url(#ring)"
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeDasharray={CIRC}
+              strokeDashoffset={CIRC * (1 - progress)}
+              className="transition-[stroke-dashoffset,opacity] duration-300 ease-linear"
+              style={{ opacity: showRing ? 1 : 0 }}
+            />
+          </svg>
+          <div
+            className={`absolute inset-[10px] grid place-items-center rounded-full transition-all duration-1000 ${
+              active && !fading ? 'animate-breathe' : ''
+            }`}
+            style={{
+              background: 'radial-gradient(circle at 30% 25%, #fff 0%, var(--c1) 38%, var(--c2) 100%)',
+              boxShadow: active ? '0 0 40px -6px var(--c2)' : '0 0 24px -10px var(--c2)',
+              opacity: fading ? 0.35 + 0.65 * progress : active ? 1 : 0.75,
+            }}
+          >
+            <Icon className="h-7 w-7 text-night-900/80" strokeWidth={2.2} />
+          </div>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold tracking-[0.18em] text-white/45 uppercase">
+            {active ? (fading ? 'Winding down' : 'Now playing') : 'Lullaboo'}
+          </p>
+          <h2 className="truncate text-2xl font-black tracking-tight">{title}</h2>
+          <p className="mt-0.5 text-sm font-semibold text-white/60 tabular-nums">{subtitle}</p>
+          {active && <Equalizer paused={fading} />}
+        </div>
+      </div>
+
+      <div className="relative mt-5 grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={onFadeOut}
+          disabled={!active || (fading && !fadeFromTimer)}
+          className="relative flex h-14 items-center justify-center gap-2 overflow-hidden rounded-2xl font-extrabold text-night-900 transition-all duration-300 active:scale-[0.97] disabled:opacity-35"
+          style={{
+            background: 'linear-gradient(120deg, var(--c1), var(--c2))',
+            boxShadow: active ? '0 10px 30px -10px var(--c2)' : undefined,
+          }}
+        >
+          {fading && !fadeFromTimer && (
+            <span
+              className="absolute inset-y-0 right-0 bg-night-900/25 transition-[width] duration-300 ease-linear"
+              style={{ width: `${(1 - progress) * 100}%` }}
+            />
+          )}
+          <Sunset className="relative h-5 w-5" strokeWidth={2.4} />
+          <span className="relative">
+            {fading && !fadeFromTimer ? 'Fading…' : `Fade out · ${MANUAL_FADE_SECONDS}s`}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={onStopNow}
+          disabled={!active}
+          className="flex h-14 items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/[0.07] font-extrabold text-white transition-all duration-300 hover:bg-white/[0.12] active:scale-[0.97] disabled:opacity-35"
+        >
+          <Square className="h-4 w-4 fill-current" strokeWidth={2.4} />
+          Stop now
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function Equalizer({ paused }: { paused: boolean }) {
+  return (
+    <div className="mt-2 flex h-4 items-end gap-[3px]" aria-hidden>
+      {[0.9, 0.5, 1, 0.65, 0.8, 0.45, 0.95].map((h, i) => (
+        <span
+          key={i}
+          className="w-[3px] origin-bottom rounded-full transition-transform duration-1000"
+          style={{
+            height: `${h * 100}%`,
+            background: 'linear-gradient(to top, var(--c2), var(--c1))',
+            animation: paused ? 'none' : `eq 1.${4 + i}s ease-in-out ${i * 0.13}s infinite alternate`,
+            transform: paused ? 'scaleY(0.25)' : undefined,
+          }}
+        />
+      ))}
+    </div>
+  )
+}
