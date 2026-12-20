@@ -31,7 +31,7 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, favorite, 
       type="button"
       onClick={onSelect}
       aria-pressed={active}
-      aria-label={`${sound.name}${favorite ? ' (favorite)' : ''}${active ? ' (playing)' : lastUsed ? ' (last used)' : ''}`}
+      aria-label={`${sound.name}${favorite ? ' (favorite)' : ''}${active ? ' (playing, tap to stop)' : lastUsed ? ' (last used)' : ''}`}
       style={style}
       onAnimationEnd={(e) => e.target === e.currentTarget && setEntered(true)}
       className={`group relative rounded-[1.75rem] p-px text-left transition-transform duration-300 active:scale-95 ${
@@ -50,7 +50,7 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, favorite, 
       />
       <span
         className={`relative flex aspect-[4/5] flex-col items-center justify-center gap-2.5 overflow-hidden rounded-[calc(1.75rem-1px)] px-2 transition-colors duration-500 ${
-          active ? 'bg-night-900/85' : 'glass group-hover:bg-white/10'
+          active ? 'bg-surface/85' : 'glass group-hover:bg-ink/10'
         }`}
         style={
           lastUsed
@@ -64,7 +64,7 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, favorite, 
         {favorite && (
           <Heart
             aria-hidden
-            className="absolute top-2.5 right-2.5 z-10 h-3.5 w-3.5 fill-pink-300 text-pink-300"
+            className="absolute top-2.5 right-2.5 z-10 h-3.5 w-3.5 fill-heart text-heart"
             strokeWidth={2.4}
           />
         )}
@@ -110,13 +110,13 @@ export function SoundTile({ sound, active, lastUsed, fading, loading, favorite, 
 
         <span className="relative text-center leading-tight">
           <span
-            className={`block font-extrabold tracking-tight text-white ${
+            className={`block font-extrabold tracking-tight text-ink ${
               sound.name.length > 10 ? 'text-[13px] leading-[1.15]' : 'text-[15px]'
             }`}
           >
             {sound.name}
           </span>
-          <span className="block text-[11px] font-semibold text-white/45">{sound.hint}</span>
+          <span className="block text-[11px] font-semibold text-ink/45">{sound.hint}</span>
         </span>
       </span>
     </button>

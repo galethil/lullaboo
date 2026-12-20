@@ -19,7 +19,7 @@ export function TimerPicker({ value, onChange }: Props) {
           </span>
           Sleep timer
         </h3>
-        <span className="text-xs font-semibold text-white/45">
+        <span className="text-xs font-semibold text-ink/45">
           {value ? `gentle ${TIMER_FADE_SECONDS / 60} min fade at the end` : 'plays all night'}
         </span>
       </header>
@@ -36,7 +36,7 @@ export function TimerPicker({ value, onChange }: Props) {
               className={`h-11 rounded-2xl text-sm font-extrabold transition-all duration-300 active:scale-95 ${
                 selected
                   ? 'bg-gradient-to-br from-pink-200 via-violet-200 to-sky-200 text-night-900 shadow-[0_8px_24px_-8px_rgba(196,181,253,0.9)]'
-                  : 'bg-white/[0.06] text-white/70 hover:bg-white/[0.1]'
+                  : 'bg-ink/[0.06] text-ink/70 hover:bg-ink/[0.1]'
               }`}
             >
               {m === 0 ? 'Off' : formatMinutes(m)}

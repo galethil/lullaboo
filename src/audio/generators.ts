@@ -490,106 +490,310 @@ export function echoes(src: Float32Array, sr: number, delaysSeconds: number[], f
   return wet
 }
 
-/**
- * Whale song: long, gliding moans and rising "whoops" over a deep sea hush.
- * Layers: `sea` (underwater bed) and `song` (the calls, with echoes).
- */
-export const whaleSong: Generator = (sr, total) => {
-  const call = new Float32Array(total)
-  let t = Math.floor(sr * (0.5 + Math.random() * 2))
-  while (t < total) {
-    const dur = 2.2 + Math.random() * 3.8
-    const n = Math.floor(dur * sr)
-    const whoop = Math.random() < 0.35
-    const f0 = whoop ? 150 + Math.random() * 110 : 220 + Math.random() * 240
-    const f1 = whoop ? f0 * (1.8 + Math.random() * 0.8) : f0 * (0.45 + Math.random() * 0.35)
-    const arch = (Math.random() - 0.3) * 0.35
-    const amp = 0.5 + Math.random() * 0.5
-    const vibRate = 3 + Math.random() * 4
-    const vibDepth = 0.004 + Math.random() * 0.01
-    let phase = 0
-    for (let k = 0; k < n && t + k < total; k++) {
-      const u = k / n
-      const glide = whoop ? Math.pow(u, 0.6) : u * u * (3 - 2 * u)
-      const f =
-        (f0 + (f1 - f0) * glide) *
-        (1 + arch * Math.sin(Math.PI * u)) *
-        (1 + vibDepth * Math.sin((2 * Math.PI * vibRate * k) / sr))
-      phase += (2 * Math.PI * f) / sr
-      const env = Math.pow(Math.sin(Math.PI * u), 1.5)
-      call[t + k] +=
-        (Math.sin(phase) + 0.45 * Math.sin(2 * phase) + 0.2 * Math.sin(3 * phase) + 0.08 * Math.sin(4 * phase)) *
-        env *
-        amp
-    }
-    t += n + Math.floor(sr * (1.5 + Math.random() * 6))
-  }
-  const dry = onePoleLowpass(call, sr, 1500)
-  const swell = onePoleLowpass(wander(sr, total, 0.1), sr, 0.2)
+// ---------------------------------------------------------------------------
+// Helpers for the whale and stream sounds
+// ---------------------------------------------------------------------------
 
-  return perChannelLayers((ch) => {
-    const wet = echoes(dry, sr, ch === 0 ? [0.37, 0.71] : [0.43, 0.83])
-    const song = new Float32Array(total)
-    const deep = onePoleLowpass(brownChannel(total), sr, 250)
-    const hush = onePoleLowpass(pinkChannel(total), sr, 900)
-    const sea = new Float32Array(total)
-    for (let i = 0; i < total; i++) {
-      song[i] = (dry[i] * 0.7 + wet[i] * 0.9) * 0.18
-      sea[i] = deep[i] * (0.6 + 0.4 * swell[i]) + hush[i] * 0.015
+const SINE_SIZE = 4096
+const SINE = Float32Array.from({ length: SINE_SIZE }, (_, i) => Math.sin((2 * Math.PI * i) / SINE_SIZE))
+/** Fast sine of a phase in cycles, 0 <= phase < 1. */
+const sine = (phase: number) => SINE[(phase * SINE_SIZE) | 0]
+
+const smoothstep = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
+const between = (lo: number, hi: number) => lo + Math.random() * (hi - lo)
+
+/**
+ * A large, dark reverb (Schroeder/Freeverb style: parallel damped combs into
+ * allpasses). `spread` offsets the delays, so left and right decorrelate into
+ * a wide space. Returns only the reverb.
+ */
+function reverb(src: Float32Array, sr: number, decaySeconds: number, damp: number, spread = 0, size = 1) {
+  const n = src.length
+  const scale = (sr / 44100) * size
+  const out = new Float32Array(n)
+  for (const base of [1557, 1617, 1491, 1422, 1277, 1356, 1188, 1116]) {
+    const D = Math.max(1, Math.round((base + spread) * scale))
+    const g = Math.pow(10, (-3 * D) / (sr * decaySeconds)) // -60 dB after decaySeconds
+    const buf = new Float32Array(D)
+    let idx = 0
+    let lp = 0
+    for (let i = 0; i < n; i++) {
+      const y = buf[idx]
+      lp = y * (1 - damp) + lp * damp
+      buf[idx] = src[i] + lp * g
+      if (++idx === D) idx = 0
+      out[i] += y
     }
-    return { sea, song }
-  })
+  }
+  for (const base of [556, 441, 341, 225]) {
+    const D = Math.max(1, Math.round((base + spread) * (sr / 44100)))
+    const buf = new Float32Array(D)
+    let idx = 0
+    for (let i = 0; i < n; i++) {
+      const b = buf[idx]
+      const x = out[i]
+      buf[idx] = x + b * 0.5
+      if (++idx === D) idx = 0
+      out[i] = b - x
+    }
+  }
+  for (let i = 0; i < n; i++) out[i] *= 0.06
+  return out
+}
+
+/** One whale call ("unit"): a slow pitch glide with its own voice. */
+interface WhaleUnit {
+  /** Start and end pitch in Hz. */
+  f0: number
+  f1: number
+  seconds: number
+  /** How fast the glide happens: 'swell' eases in and out, 'rise' leaps up then settles. */
+  glide: 'swell' | 'rise'
+  /** Bend of the pitch line in the middle of the call (+ up, - down), as a fraction. */
+  arch: number
+  /** Overtones: 0 = pure, whistle-like; 1 = rich and nasal. */
+  bright: number
+  /** Rough, creaky pulsing of the sound (Hz) and how strong it is (0..1). */
+  growlHz: number
+  growl: number
 }
 
 /**
- * Babbling brook: water rushing over stones, full of little bubbles.
- * Layers: `flow` (the rushing water) and `babble` (bubbles and burbles).
+ * A pool of whale call types, loosely after humpback song: low growly moans,
+ * rising "whoops", high thin cries and short deep groans. No vibrato; all
+ * pitch movement is slow glides, which is what makes it sound like whales
+ * rather than a voice.
+ */
+function whaleUnit(): WhaleUnit {
+  const r = Math.random()
+  if (r < 0.38) {
+    const f0 = between(85, 170)
+    return {
+      f0,
+      f1: f0 * between(0.6, 1.25),
+      seconds: between(2.4, 4.4),
+      glide: 'swell',
+      arch: between(-0.12, 0.22),
+      bright: between(0.6, 1),
+      growlHz: between(16, 30),
+      growl: between(0.3, 0.6),
+    }
+  }
+  if (r < 0.62) {
+    const f0 = between(110, 190)
+    return {
+      f0,
+      f1: f0 * between(2.2, 3.4),
+      seconds: between(1.1, 2.1),
+      glide: 'rise',
+      arch: 0,
+      bright: between(0.3, 0.5),
+      growlHz: between(20, 35),
+      growl: between(0, 0.2),
+    }
+  }
+  if (r < 0.84) {
+    const f0 = between(500, 950)
+    return {
+      f0,
+      f1: f0 * between(0.5, 0.8),
+      seconds: between(1.4, 2.6),
+      glide: 'swell',
+      arch: between(0, 0.15),
+      bright: between(0.05, 0.2),
+      growlHz: 0,
+      growl: 0,
+    }
+  }
+  const f0 = between(50, 85)
+  return {
+    f0,
+    f1: f0 * between(0.85, 1.15),
+    seconds: between(0.9, 1.7),
+    glide: 'swell',
+    arch: 0,
+    bright: 1,
+    growlHz: between(7, 13),
+    growl: between(0.7, 0.9),
+  }
+}
+
+/** Add one call to `out` at sample `at`. Returns its length in samples. */
+function addWhaleUnit(out: Float32Array, at: number, sr: number, u: WhaleUnit, pitch: number, stretch: number, amp: number) {
+  const n = Math.floor(u.seconds * stretch * sr)
+  const attack = Math.min(0.35 * sr, n * 0.3)
+  const release = n * 0.45
+  const driftHz = between(0.15, 0.4)
+  let phase = 0
+  let growlPhase = Math.random()
+  let noiseLp = 0
+  for (let k = 0; k < n && at + k < out.length; k++) {
+    const t = k / n
+    const shape = u.glide === 'rise' ? 1 - Math.pow(1 - t, 2.4) : smoothstep(t)
+    const f =
+      (u.f0 + (u.f1 - u.f0) * shape) *
+      pitch *
+      (1 + u.arch * Math.sin(Math.PI * t)) *
+      (1 + 0.01 * Math.sin((2 * Math.PI * driftHz * k) / sr)) // slow, slight wander (not vibrato)
+    phase += f / sr
+    phase -= Math.floor(phase)
+    const b = u.bright
+    let tone = sine(phase)
+    if (b > 0) {
+      tone +=
+        b *
+        (0.55 * sine((2 * phase) % 1) +
+          0.4 * sine((3 * phase) % 1) +
+          0.25 * sine((4 * phase) % 1) +
+          0.15 * sine((5 * phase) % 1))
+    }
+    growlPhase += u.growlHz / sr
+    growlPhase -= Math.floor(growlPhase)
+    const pulse = 0.5 + 0.5 * sine(growlPhase)
+    const am = 1 - u.growl * (1 - pulse * pulse)
+    // A little breathy noise in the body of the sound.
+    noiseLp += 0.08 * (white() - noiseLp)
+    const env = smoothstep(k / attack) * smoothstep((n - k) / release)
+    out[at + k] += (tone / (1 + 0.3 * b) + noiseLp * 0.6 * b) * am * env * amp
+  }
+  return n
+}
+
+/**
+ * Whale song in the deep sea. Like real humpback song it is built from
+ * phrases of a few calls, each phrase repeated a couple of times before the
+ * song moves on to the next. The calls sound through a large, dark underwater
+ * reverb over a slow, deep sea hush.
+ * Layers: `sea` (underwater bed) and `song` (the calls with their reverb).
+ * Rendered in 'wrap' mode: calls start inside the loop and their reverb
+ * tails carry over into the start.
+ */
+export const whaleSong: Generator = (sr, total, loopLen) => {
+  const calls = new Float32Array(total)
+  const themes = Array.from({ length: 3 }, () => Array.from({ length: 2 + Math.floor(Math.random() * 3) }, whaleUnit))
+  let t = Math.floor(sr * between(0.5, 2))
+  let theme = 0
+  let repeats = 0
+  let done = false
+  while (!done) {
+    for (const u of themes[theme]) {
+      const stretch = between(0.9, 1.1)
+      if (t + u.seconds * stretch * sr >= loopLen) {
+        done = true
+        break
+      }
+      t += addWhaleUnit(calls, t, sr, u, between(0.96, 1.04), stretch, between(0.6, 1))
+      t += Math.floor(sr * between(0.3, 1.1))
+    }
+    t += Math.floor(sr * between(2.5, 6))
+    if (++repeats >= 2 + Math.floor(Math.random() * 2)) {
+      theme = (theme + 1) % themes.length
+      repeats = 0
+    }
+  }
+  // Under water, highs die away fast.
+  const dry = onePoleLowpass(onePoleLowpass(calls, sr, 1400), sr, 2200)
+  const swell = onePoleLowpass(wander(sr, total, 0.1), sr, 0.2)
+
+  return perChannelLayers((ch) => {
+    const wet = reverb(dry, sr, 7, 0.45, ch === 0 ? 0 : 23, 1.6)
+    const song = new Float32Array(total)
+    const deep = onePoleLowpass(brownChannel(total), sr, 220)
+    const hush = onePoleLowpass(pinkChannel(total), sr, 700)
+    const sea = new Float32Array(total)
+    for (let i = 0; i < total; i++) {
+      song[i] = dry[i] * 0.4 + wet[i]
+      sea[i] = deep[i] * (0.6 + 0.4 * swell[i]) * 2.5 + hush[i] * 0.035
+    }
+    return { sea: foldTail(sea, loopLen), song }
+  })
+}
+
+/** A bubble ringing at its resonant frequency, rising in pitch as it dies away. */
+interface Plip {
+  phase: number
+  /** Frequency in cycles per sample, and how much it grows each sample. */
+  inc: number
+  slope: number
+  amp: number
+  decay: number
+}
+
+/**
+ * Running water as a field of tiny bubbles (after van den Doel's bubble
+ * model): each one rings briefly at its resonant frequency and rises in pitch
+ * as it fades. Small bubbles are high, quick and quiet; bigger ones lower,
+ * longer and louder. Thousands of them blend into the sound of water.
+ * @param density bubbles per second at sample i
+ * @param rise range of the pitch-rise factor (bigger = more "bloop")
+ */
+function bubbleField(
+  sr: number,
+  total: number,
+  density: (i: number) => number,
+  fLow: number,
+  fHigh: number,
+  rise: [number, number],
+  level: number,
+) {
+  const out = new Float32Array(total)
+  const live: Plip[] = []
+  for (let i = 0; i < total; i++) {
+    if (live.length < 96 && Math.random() < density(i) / sr) {
+      const f = fLow * Math.pow(fHigh / fLow, Math.random())
+      const damping = 0.043 * f + 0.0014 * Math.pow(f, 1.5) // per second
+      live.push({
+        phase: 0,
+        inc: f / sr,
+        slope: (f * between(rise[0], rise[1]) * damping) / (sr * sr),
+        amp: level * Math.sqrt(fLow / f) * Math.pow(Math.random(), 1.5),
+        decay: Math.exp(-damping / sr),
+      })
+    }
+    let s = 0
+    for (let k = live.length - 1; k >= 0; k--) {
+      const b = live[k]
+      b.phase += b.inc
+      if (b.phase >= 1) b.phase -= 1
+      b.inc += b.slope
+      b.amp *= b.decay
+      s += sine(b.phase) * b.amp
+      if (b.amp < 1e-4 || b.inc >= 0.45) {
+        live[k] = live[live.length - 1]
+        live.pop()
+      }
+    }
+    out[i] = s
+  }
+  return out
+}
+
+/**
+ * Babbling brook: water running over stones. The flow is a dense fizz of
+ * tiny bubbles over a soft rush; the babble is bigger bubbles plipping and
+ * blooping, coming and going in little surges.
+ * Layers: `flow` (the running water) and `babble` (bubbles and burbles).
  */
 export const stream: Generator = (sr, total) => {
-  const activity = onePoleLowpass(wander(sr, total, 1.5), sr, 2)
+  const surge = onePoleLowpass(wander(sr, total, 0.5), sr, 0.8)
+  const burble = onePoleLowpass(wander(sr, total, 3), sr, 4)
   return perChannelLayers(() => {
-    const src = pinkChannel(total)
-    const rumble = onePoleLowpass(brownChannel(total), sr, 300)
-    const jitter = wander(sr, total, 25)
+    const fine = bubbleField(sr, total, (i) => 900 + 900 * surge[i], 1200, 5500, [0.05, 0.2], 0.09)
+    const rush = onePoleLowpass(onePoleHighpass(pinkChannel(total), sr, 400), sr, 4000)
+    const body = onePoleLowpass(brownChannel(total), sr, 200)
     const flow = new Float32Array(total)
-    const babble = new Float32Array(total)
-    const bubbles: Bubble[] = []
-    let low = 0
-    let band = 0
-    for (let i = 0; i < total; i++) {
-      // Flow: pink noise through a band-pass whose centre jitters quickly.
-      const f = 2 * Math.sin((Math.PI * (500 + jitter[i] * 1400)) / sr)
-      low += f * band
-      const high = src[i] - low - 0.5 * band
-      band += f * high
-      flow[i] = band * 0.5 + rumble[i] * 0.8
+    for (let i = 0; i < total; i++) flow[i] = fine[i] + rush[i] * 0.09 * (0.8 + 0.4 * surge[i]) + body[i] * 0.35
 
-      // Babble: small bubbles, each a short sine whose pitch rises as it pops.
-      if (bubbles.length < 40 && Math.random() < (40 + 140 * activity[i]) / sr) {
-        const r = Math.random()
-        bubbles.push({
-          phase: 0,
-          freq: 300 + Math.pow(Math.random(), 2) * 1500,
-          amp: (0.3 + 0.7 * Math.random()) * 0.5,
-          decay: Math.exp(-1 / (sr * (0.008 + r * 0.03))),
-          chirp: 1 + (3 + Math.random() * 9) / sr,
-        })
-      }
-      let b = 0
-      for (let k = bubbles.length - 1; k >= 0; k--) {
-        const bub = bubbles[k]
-        bub.phase += (2 * Math.PI * bub.freq) / sr
-        bub.freq *= bub.chirp
-        bub.amp *= bub.decay
-        b += Math.sin(bub.phase) * bub.amp
-        if (bub.amp < 3e-3) {
-          bubbles[k] = bubbles[bubbles.length - 1]
-          bubbles.pop()
-        }
-      }
-      babble[i] = b
-    }
-    return { flow, babble }
+    const plips = bubbleField(
+      sr,
+      total,
+      (i) => 15 + 170 * surge[i] * burble[i] * burble[i],
+      250,
+      1600,
+      [0.1, 0.5],
+      0.35,
+    )
+    return { flow, babble: onePoleLowpass(plips, sr, 4500) }
   })
 }
 

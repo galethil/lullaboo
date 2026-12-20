@@ -12,6 +12,10 @@ const SWITCH_SECONDS = 1.5
 const STOP_NOW_SECONDS = 0.2
 /** Pause from the phone's media widget / lock screen: quick but soft. */
 const MEDIA_PAUSE_SECONDS = 0.8
+/** Moving a slider while nothing plays previews the sound for this long. */
+export const PREVIEW_SECONDS = 5
+/** The preview fades away over this long once it ends. */
+const PREVIEW_FADE_SECONDS = 1
 /** Smoothing time constant for slider changes, so they never click or zip. */
 const TWEAK_SMOOTHING = 0.08
 /** Rendered sounds kept in memory; older ones are re-synthesised when played again. */
@@ -66,6 +70,12 @@ export interface EngineState {
    * without a user gesture; the next tap anywhere starts it.
    */
   pendingStart: SoundId | null
+  /**
+   * The sound is only playing as a short preview of a slider change (it
+   * started from idle). No sleep timer, no media widget; it stops by itself
+   * PREVIEW_SECONDS after the last change, unless Play promotes it.
+   */
+  previewing: boolean
 }
 
 interface LayerNodes {
@@ -232,6 +242,7 @@ class SleepEngine {
     autostart: readNumber(AUTOSTART_KEY, 0) === 1,
     lastSoundId: lastUsed.soundId,
     pendingStart: null,
+    previewing: false,
   }
 
   constructor() {
@@ -484,15 +495,51 @@ class SleepEngine {
 
   // ----- public controls -----
 
-  async play(id: SoundId) {
-    const ctx = this.ensureContext()
-    keepAlive.start() // keeps playback alive in the background (see keepAlive.ts)
-    const resuming = this.state.status !== 'playing'
-    if (this.state.pendingStart) this.set({ pendingStart: null })
+  /** Start (or keep) playing a sound for real: sleep timer, media widget, background playback. */
+  play(id: SoundId) {
+    return this.start(id, false)
+  }
 
-    if (this.voice?.id === id && this.state.status !== 'idle') {
-      // Tapping the active sound while it is fading brings it back.
-      if (this.state.status === 'fading') {
+  /**
+   * A tap on a sound tile: tapping the sound that is playing stops it (like
+   * "Stop now"); any other tile starts that sound. A tile that is only
+   * previewing starts playing for real.
+   */
+  toggle(id: SoundId) {
+    const { status, soundId, previewing } = this.state
+    if (status !== 'idle' && soundId === id && !previewing) this.stopNow()
+    else void this.play(id)
+  }
+
+  /**
+   * Create/resume the audio context from inside a user gesture (e.g. touching
+   * a slider), so a preview that starts a moment later is allowed to sound.
+   */
+  unlock() {
+    if (this.state.status === 'idle') this.ensureContext()
+  }
+
+  private async start(id: SoundId, preview: boolean) {
+    const ctx = this.ensureContext()
+    // Keeps playback alive in the background (see keepAlive.ts). A short preview doesn't need it.
+    if (!preview) keepAlive.start()
+    const { status, previewing } = this.state
+    // Coming from silence or from a preview: (re)arm the timer and restore the fader.
+    const resuming = status !== 'playing' || previewing
+    if (this.state.pendingStart && !preview) this.set({ pendingStart: null })
+
+    if (this.voice?.id === id && status !== 'idle') {
+      if (preview) {
+        this.armPreviewEnd()
+      } else if (previewing) {
+        // Play pressed (or the tile tapped) during a preview: keep the sound going for real.
+        this.clearHandles()
+        this.restoreFader()
+        this.set({ previewing: false, lastSoundId: id })
+        this.armTimer()
+        this.updateMediaSession()
+      } else if (status === 'fading') {
+        // Play (or the media widget) while the sound is fading brings it back.
         this.clearHandles()
         this.restoreFader()
         this.set({ status: 'playing', fadeEndsAt: null, fadeSeconds: null, fadeFromTimer: false })
@@ -526,15 +573,35 @@ class SleepEngine {
 
     this.set({
       soundId: id,
-      lastSoundId: id,
+      ...(preview ? {} : { lastSoundId: id }),
       status: 'playing',
+      previewing: preview,
       loadingId: null,
       fadeEndsAt: null,
       fadeSeconds: null,
       fadeFromTimer: false,
     })
-    if (resuming) this.armTimer()
-    this.updateMediaSession()
+    if (preview) {
+      this.armPreviewEnd()
+    } else {
+      if (resuming) this.armTimer()
+      this.updateMediaSession()
+    }
+  }
+
+  /** (Re)start the preview countdown: it ends PREVIEW_SECONDS after the last slider change. */
+  private armPreviewEnd() {
+    this.clearHandles()
+    this.after(PREVIEW_SECONDS * 1000, () => this.endPreview())
+  }
+
+  private endPreview() {
+    if (!this.state.previewing) return
+    this.playToken++
+    this.clearHandles()
+    if (this.voice) this.releaseVoice(this.voice, PREVIEW_FADE_SECONDS)
+    this.voice = null
+    this.toIdle()
   }
 
   /**
@@ -607,7 +674,11 @@ class SleepEngine {
     })
   }
 
-  /** Move one of a sound's two control sliders (0..1). Applies live if that sound is playing. */
+  /**
+   * Move one of a sound's two control sliders (0..1). Applies live if that
+   * sound is playing; when nothing plays, the sound plays for PREVIEW_SECONDS
+   * so the change can be heard.
+   */
   setTweak(id: SoundId, index: 0 | 1, value: number) {
     const values: TweakValues = [...tweaksFor(this.state.tweaks, id)]
     values[index] = clamp01(value)
@@ -620,7 +691,7 @@ class SleepEngine {
     this.set({ favorites: favorites.includes(id) ? favorites.filter((f) => f !== id) : [id, ...favorites] })
   }
 
-  /** Put a sound's controls back to their defaults. */
+  /** Put a sound's controls back to their defaults (previewed like a slider change). */
   resetTweaks(id: SoundId) {
     this.updateTweaks(id, defaultTweaks(id))
   }
@@ -628,11 +699,14 @@ class SleepEngine {
   private updateTweaks(id: SoundId, values: TweakValues) {
     if (this.voice?.id === id && this.ctx) this.applyMix(this.voice, SOUNDS_BY_ID[id].mix(...values))
     this.set({ tweaks: { ...this.state.tweaks, [id]: values } })
+    const { status, previewing, loadingId } = this.state
+    // Not while a sound is still being synthesised: that start (preview or a tile tap) wins.
+    if ((status === 'idle' && loadingId === null) || previewing) void this.start(id, true)
   }
 
   setTimerMinutes(minutes: number) {
     this.set({ timerMinutes: minutes })
-    if (!this.ctx || !this.voice) return
+    if (!this.ctx || !this.voice || this.state.previewing) return
     if (this.state.status === 'playing') {
       this.clearHandles()
       this.armTimer()
@@ -720,6 +794,7 @@ class SleepEngine {
   private toIdle(widget: 'keep' | 'remove' = 'remove') {
     this.set({
       pendingStart: null,
+      previewing: false,
       soundId: null,
       status: 'idle',
       loadingId: null,

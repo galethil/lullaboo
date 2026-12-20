@@ -39,14 +39,14 @@ export function GridTabs({ value, onChange, playingIn }: Props) {
             aria-controls="sound-grid"
             onClick={() => onChange(id)}
             className={`relative flex h-10 items-center justify-center gap-2 rounded-full text-sm font-extrabold transition-colors duration-300 ${
-              selected ? 'text-night-900' : 'text-white/65 hover:text-white'
+              selected ? 'text-night-900' : 'text-ink/65 hover:text-ink'
             }`}
           >
             <Icon className="h-4 w-4" strokeWidth={2.6} />
             {label}
             {playingIn === id && !selected && (
               <>
-                <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-pink-300" />
+                <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-heart" />
                 <span className="sr-only">(playing)</span>
               </>
             )}

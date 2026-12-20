@@ -6,7 +6,7 @@ A one-screen PWA for parents that plays soothing sleep sounds for kids. There ar
 - **Ocean:** rolling waves; *Murmur* (deep waves with a murmuring bed and pebbles rustling in the backwash); *Shore* (waves splashing onto sand with fizzing foam)
 - **Weather & home:** rain, wind, fan
 - **Comfort:** heartbeat, shush, fireplace
-- **Nature:** *Whales* (whale song with underwater echoes over a deep sea hush); *Stream* (a babbling brook); *Night* (summer-night crickets and a soft breeze)
+- **Nature:** *Whales* (humpback-style song: growly moans, rising whoops and high cries in repeated phrases, through a large underwater reverb over a deep sea hush); *Stream* (a brook built from thousands of tiny synthesised bubbles over a soft rush of water); *Night* (summer-night crickets and a soft breeze)
 
 The first three rows show by default; **Show more** reveals the rest.
 
@@ -16,11 +16,13 @@ A **Sounds / Lullabies** switch above the grid flips it to 9 lullabies: *Brother
 - **Sleep timer** (15 min – 3 h). When it runs out, the sound fades away over the last 2 minutes. The fade is scheduled on the audio clock, so it stays on time even when the browser throttles background tabs.
 - **Fade out**: lowers the volume continuously to silence over 15 s.
 - **Stop now**: stops at once (with a 0.2 s ramp so it doesn't click).
-- Tap another sound to crossfade to it. Tap the active sound while it's fading to bring it back.
+- Tap another sound to crossfade to it. Tap the sound that's playing (its tile, or the orb in the top card) to stop it, like *Stop now*.
 - **Favorites**: the heart button next to *Stop now* favorites the selected sound (the one playing, or the one *Play* will start). Favorites move to the top of the grid, newest first, and every other sound shifts one place down. Tap the heart again to send a sound back to its usual place. Favorite tiles show a small heart.
-- **Sound controls**: the bottom card has two sliders that shape the current sound while it plays (or, when idle, the sound *Play* will start). Each sound has its own pair, for example *Murmur* (murmur level, with the waves unchanged) and *Waves* (deep ↔ bright) for Murmur, *Tempo* and *Whoosh* for Heartbeat, or *Speed* and *Motor hum* for Fan. *Reset* puts them back to the defaults. There's no volume slider: sounds play at a normal level, and you set loudness with the device volume.
+- **Sound controls**: the bottom card has two sliders that shape the current sound while it plays (or, when idle, the sound *Play* will start). Each sound has its own pair, for example *Murmur* (murmur level, with the waves unchanged) and *Waves* (deep ↔ bright) for Murmur, *Tempo* and *Whoosh* for Heartbeat, or *Speed* and *Motor hum* for Fan. *Reset* puts them back to the defaults. When nothing is playing, moving a slider (or *Reset*) plays that sound for 5 seconds so you can hear the change; each further change restarts the 5 seconds, and *Play* (or tapping its tile) keeps it playing. There's no volume slider: sounds play at a normal level, and you set loudness with the device volume.
 - **Autostart on startup** (the *Autostart* checkbox in the top card): when it's on and the app is opened, or brought back to the screen, after more than 10 minutes of not being used, it plays the last sound with your saved timer and sound settings. "In use" means on screen or playing sound; reopening within 10 minutes doesn't restart playback. If the browser blocks audio that starts without a tap (iOS always does), the app shows *Tap to start* and the next tap anywhere begins playback.
 - **Play**: when nothing is playing, the *Fade out* button becomes *Play*. It replays the last-used sound with the saved timer and sound settings. The last-used sound tile has a thin border.
+- **Menu** (the ☰ button, top right) opens a side menu with *Sleep sounds* and *Settings*. Settings has a theme switcher: **Night** (the default, starry sky), **High contrast** (black background, bright text and outlines) and **Light** (light background, dark text). The theme is saved in `lullaboo:theme` and applied before the first paint. Settings is its own screen (`#settings`), so the phone's back button returns to the main screen.
+- **Parallax:** the sky scrolls slower than the content, in layers (aurora, stars, moon, clouds) that move at different speeds. It is turned off with *reduce motion*.
 - The last-used settings (sound, timer) are saved in `localStorage` as one record, `lullaboo:lastUsed`. The sound-control sliders are saved per sound in `lullaboo:tweaks`, and favorites in `lullaboo:favorites`. Both sit alongside the autostart setting (`lullaboo:autostart`) and the last-used time (`lullaboo:lastActive`). Settings saved under the older individual keys are migrated automatically.
 
 ## Stack
@@ -49,11 +51,14 @@ src/
   audio/engine.ts       playback engine: crossfades, fade-outs, sleep timer, live sound controls
   audio/autostart.ts    last-used tracking and autostart after 10+ min away
   audio/keepAlive.ts    silent <audio> loop that keeps playback alive in the background
-  components/           NightSky, NowPlaying, GridTabs, SoundGrid, SoundTile, TimerPicker, SoundControls
+  components/           NightSky, MenuDrawer, SettingsScreen, NowPlaying, GridTabs, SoundGrid, SoundTile, TimerPicker, SoundControls
+  lib/theme.ts          themes (night, contrast, light): saved choice, applied as data-theme on <html>
   App.tsx               the single screen
 ```
 
-Tunable constants are in `src/audio/engine.ts`: `MANUAL_FADE_SECONDS` (15) and `TIMER_FADE_SECONDS` (120).
+Tunable constants are in `src/audio/engine.ts`: `MANUAL_FADE_SECONDS` (15), `TIMER_FADE_SECONDS` (120) and `PREVIEW_SECONDS` (5).
+
+Theme colours are CSS variables in `src/index.css`: components use the `ink` colour (text and lines), `canvas`, `surface`, `accent` and `heart` tokens rather than fixed white, so each theme only redefines the variables.
 
 ## Notes
 

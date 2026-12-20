@@ -19,7 +19,7 @@ export function AutostartToggle({ checked, lastSoundId, onChange }: Props) {
     <label
       {...{ [NO_AUTOSTART_ATTR]: '' }}
       title={`Autostart on startup — ${hint}`}
-      className="-my-1.5 -mr-1.5 flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full py-1.5 pr-1.5 pl-2 text-[11px] font-bold tracking-[0.12em] text-white/55 uppercase transition-colors hover:bg-white/[0.06] hover:text-white/80"
+      className="-my-1.5 -mr-1.5 flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full py-1.5 pr-1.5 pl-2 text-[11px] font-bold tracking-[0.12em] text-ink/55 uppercase transition-colors hover:bg-ink/[0.06] hover:text-ink/80"
     >
       <input
         type="checkbox"
@@ -29,10 +29,10 @@ export function AutostartToggle({ checked, lastSoundId, onChange }: Props) {
         onChange={(e) => onChange(e.target.checked)}
         className="peer sr-only"
       />
-      <span className="peer-checked:text-pink-100">Autostart</span>
+      <span className="peer-checked:text-accent">Autostart</span>
       <span
         aria-hidden
-        className="grid h-4 w-4 place-items-center rounded-[5px] border border-white/30 bg-white/5 transition-all duration-300 peer-checked:border-transparent peer-checked:bg-gradient-to-br peer-checked:from-pink-200 peer-checked:to-sky-200 peer-checked:shadow-[0_0_10px_-2px_rgba(249,168,212,0.8)] peer-focus-visible:ring-2 peer-focus-visible:ring-violet-300 peer-checked:[&>svg]:scale-100 peer-checked:[&>svg]:opacity-100"
+        className="grid h-4 w-4 place-items-center rounded-[5px] border border-ink/30 bg-ink/5 transition-all duration-300 peer-checked:border-transparent peer-checked:bg-gradient-to-br peer-checked:from-pink-200 peer-checked:to-sky-200 peer-checked:shadow-[0_0_10px_-2px_rgba(249,168,212,0.8)] peer-focus-visible:ring-2 peer-focus-visible:ring-violet-300 peer-checked:[&>svg]:scale-100 peer-checked:[&>svg]:opacity-100"
       >
         <Check className="h-3 w-3 scale-50 text-night-900 opacity-0 transition-all duration-300" strokeWidth={3.5} />
       </span>

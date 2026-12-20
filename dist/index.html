@@ -14,8 +14,19 @@
     <link rel="icon" href="./favicon.ico" sizes="48x48" />
     <link rel="icon" href="./icon.svg" sizes="any" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./apple-touch-icon-180x180.png" />
-    <script type="module" crossorigin src="./assets/index-BCh4QeF_.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Cho33fTk.css">
+    <script>
+      // Apply the saved theme before first paint (see src/lib/theme.ts).
+      try {
+        var t = localStorage.getItem('lullaboo:theme')
+        if (t === 'contrast' || t === 'light') {
+          document.documentElement.dataset.theme = t
+          document.querySelector('meta[name="theme-color"]').content = t === 'light' ? '#f5f3ff' : '#000000'
+          document.querySelector('meta[name="color-scheme"]').content = t === 'light' ? 'light' : 'dark'
+        }
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="./assets/index-E0IMbdIs.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B1oqMRy6.css">
   <link rel="manifest" href="./manifest.webmanifest"><script id="vite-plugin-pwa:register-sw" src="./registerSW.js"></script></head>
   <body>
     <div id="root"></div>

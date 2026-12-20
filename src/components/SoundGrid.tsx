@@ -64,7 +64,7 @@ export function SoundGrid({ kind, state, activeSound, onSelect }: Props) {
           aria-expanded={expanded}
           aria-controls="sound-grid"
           {...{ [NO_AUTOSTART_ATTR]: '' }}
-          className="mx-auto flex h-10 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-5 text-sm font-extrabold text-white/75 transition-all duration-300 hover:bg-white/[0.1] active:scale-95"
+          className="mx-auto flex h-10 items-center gap-1.5 rounded-full border border-ink/10 bg-ink/[0.06] px-5 text-sm font-extrabold text-ink/75 transition-all duration-300 hover:bg-ink/[0.1] active:scale-95"
         >
           {expanded ? 'Show less' : `Show ${hiddenCount} more`}
           <ChevronDown

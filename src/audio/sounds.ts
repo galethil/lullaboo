@@ -286,8 +286,11 @@ const AMBIENT: SoundDef[] = [
     icon: Fish,
     colors: ['#93c5fd', '#818cf8'],
     generator: gen.whaleSong,
-    loopSamples: seconds(45),
-    about: 'The deep sea stays calm. Let the whales sing far away or close by, and choose deeper or higher voices.',
+    loopSamples: seconds(60),
+    loop: 'wrap', // the song's reverb tails carry over the loop point
+    renderRate: 22050, // all low sounds; halves the synthesis work
+    level: 0.12, // the calls come and go; a lower average keeps their peaks clean
+    about: 'Humpback whales calling through the deep, calm sea. Hear them far away or close by, with deeper or higher voices.',
     controls: [ctl('Song', 'Far away', 'Close', 0.5), ctl('Voice', 'Deep', 'High', 0.5)],
     mix: (a, b) => ({
       layers: { song: { gain: lerp(0.2, 1.8, a), cutoff: expLerp(500, 20000, a), rate: rateAround(b, 1) } },
@@ -301,7 +304,8 @@ const AMBIENT: SoundDef[] = [
     colors: ['#a7f3d0', '#7dd3fc'],
     generator: gen.stream,
     loopSamples: seconds(30),
-    about: 'Set how fast the water flows, and how much it bubbles and babbles over the stones.',
+    renderRate: 32000, // thousands of bubbles to synthesise; plenty of bandwidth for water
+    about: 'Water running over the stones. Set how strongly it flows, and how much it bubbles and babbles.',
     controls: [ctl('Flow', 'Trickle', 'Rushing', 0.5), ctl('Babble', 'Calm', 'Bubbly', 0.5)],
     mix: (a, b) => ({
       layers: { flow: { gain: lerp(0.2, 1.8, a), cutoff: expLerp(1200, 20000, a) }, babble: { gain: 2 * b } },

@@ -31,9 +31,12 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
     timerMinutes,
     pendingStart,
     lastSoundId,
+    previewing,
   } = state
   const sound = soundId ? SOUNDS_BY_ID[soundId] : null
   const active = status !== 'idle' && sound
+  // A preview counts as playing, but Play (rather than Fade out) keeps it going.
+  const playingForReal = active && !previewing
   const fading = status === 'fading'
   // Autostart was blocked by the browser: invite a tap to begin.
   const pending = !active && pendingStart ? SOUNDS_BY_ID[pendingStart] : null
@@ -62,7 +65,9 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
     subtitle = `${pending.name} is ready to play`
   } else if (active && sound) {
     title = sound.name
-    if (fading && fadeEndsAt) {
+    if (previewing) {
+      subtitle = 'Preview · press play to keep it on'
+    } else if (fading && fadeEndsAt) {
       subtitle = `${fadeFromTimer ? 'Drifting off' : 'Fading out'} · ${formatClock(fadeEndsAt - now)}`
     } else if (timerEndsAt) {
       subtitle = `Sleep timer · ${formatClock(timerEndsAt - now)}`
@@ -93,7 +98,14 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
                 <stop offset="100%" stopColor={c2} />
               </linearGradient>
             </defs>
-            <circle cx="50" cy="50" r={R} fill="none" stroke="rgb(255 255 255 / 0.08)" strokeWidth="4" />
+            <circle
+              cx="50"
+              cy="50"
+              r={R}
+              fill="none"
+              strokeWidth="4"
+              style={{ stroke: 'color-mix(in srgb, var(--color-ink) 10%, transparent)' }}
+            />
             <circle
               cx="50"
               cy="50"
@@ -117,8 +129,16 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
               />
             </>
           )}
-          <div
-            className={`absolute inset-[10px] grid place-items-center rounded-full transition-all duration-1000 ${
+          {/* Tapping the orb of the playing sound stops it, like Stop now. */}
+          <button
+            type="button"
+            onClick={onStopNow}
+            disabled={!active}
+            aria-label={active ? `Stop ${sound.name}` : undefined}
+            aria-hidden={!active}
+            tabIndex={active ? 0 : -1}
+            title={active ? 'Tap to stop' : undefined}
+            className={`absolute inset-[10px] grid place-items-center rounded-full transition-all duration-1000 active:scale-95 disabled:cursor-default ${
               active && !fading ? 'animate-breathe' : ''
             }`}
             style={{
@@ -128,13 +148,13 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
             }}
           >
             <Icon className="h-7 w-7 text-night-900/80" strokeWidth={2.2} />
-          </div>
+          </button>
         </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <p className="truncate text-[11px] font-bold tracking-[0.18em] text-white/45 uppercase">
-              {active ? (fading ? 'Fading' : 'Now playing') : pending ? 'Ready' : 'Lullaboo'}
+            <p className="truncate text-[11px] font-bold tracking-[0.18em] text-ink/45 uppercase">
+              {active ? (previewing ? 'Preview' : fading ? 'Fading' : 'Now playing') : pending ? 'Ready' : 'Lullaboo'}
             </p>
             <AutostartToggle
               checked={state.autostart}
@@ -143,13 +163,13 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
             />
           </div>
           <h2 className="truncate text-2xl font-black tracking-tight">{title}</h2>
-          <p className="mt-0.5 text-sm font-semibold text-white/60 tabular-nums">{subtitle}</p>
+          <p className="mt-0.5 text-sm font-semibold text-ink/60 tabular-nums">{subtitle}</p>
           {active && <Equalizer paused={fading} />}
         </div>
       </div>
 
       <div className="relative mt-5 grid grid-cols-[1fr_1fr_auto] gap-2.5">
-        {active ? (
+        {playingForReal ? (
           <button
             type="button"
             onClick={onFadeOut}
@@ -198,7 +218,7 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
           type="button"
           onClick={onStopNow}
           disabled={!active}
-          className="flex h-14 items-center justify-center gap-2 rounded-2xl border px-2 whitespace-nowrap border-white/15 bg-white/[0.07] font-extrabold text-white transition-all duration-300 hover:bg-white/[0.12] active:scale-[0.97] disabled:opacity-35"
+          className="flex h-14 items-center justify-center gap-2 rounded-2xl border px-2 whitespace-nowrap border-ink/15 bg-ink/[0.07] font-extrabold text-ink transition-all duration-300 hover:bg-ink/[0.12] active:scale-[0.97] disabled:opacity-35"
         >
           <Square className="h-4 w-4 fill-current" strokeWidth={2.4} />
           Stop now
@@ -217,11 +237,11 @@ export function NowPlaying({ state, now, onFadeOut, onStopNow, onPlay, onAutosta
           }
           title={favorite ? 'Remove from favorites' : 'Add to favorites (moves it to the top)'}
           {...{ [NO_AUTOSTART_ATTR]: '' }}
-          className="grid h-14 w-12 place-items-center rounded-2xl border border-white/15 bg-white/[0.07] transition-all duration-300 hover:bg-white/[0.12] active:scale-90 disabled:opacity-35"
+          className="grid h-14 w-12 place-items-center rounded-2xl border border-ink/15 bg-ink/[0.07] transition-all duration-300 hover:bg-ink/[0.12] active:scale-90 disabled:opacity-35"
         >
           <Heart
             className={`h-5 w-5 transition-all duration-300 ${
-              favorite ? 'scale-110 fill-pink-300 text-pink-300 drop-shadow-[0_0_8px_rgba(249,168,212,0.8)]' : 'text-white'
+              favorite ? 'scale-110 fill-heart text-heart drop-shadow-[0_0_8px_rgba(249,168,212,0.8)]' : 'text-ink'
             }`}
             strokeWidth={2.4}
           />

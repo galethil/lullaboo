@@ -1,16 +1,19 @@
 import { Sparkles } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { engine, tweaksFor } from './audio/engine'
 import { kindOf, SOUNDS_BY_ID, type Tab } from './audio/sounds'
 import { GridTabs } from './components/GridTabs'
+import { MenuButton, MenuDrawer, type View } from './components/MenuDrawer'
 import { NightSky } from './components/NightSky'
 import { NowPlaying } from './components/NowPlaying'
 import { SoundControls } from './components/SoundControls'
+import { SettingsScreen } from './components/SettingsScreen'
 import { SoundGrid } from './components/SoundGrid'
 import { TimerPicker } from './components/TimerPicker'
 import { useEngine } from './hooks/useEngine'
 import { useNow } from './hooks/useNow'
 import { greeting } from './lib/format'
+import { useTheme } from './lib/theme'
 
 const TAB_KEY = 'lullaboo:tab'
 
@@ -22,7 +25,53 @@ function loadTab(): Tab {
   }
 }
 
+const SETTINGS_HASH = '#settings'
+const viewFromUrl = (): View => (location.hash === SETTINGS_HASH ? 'settings' : 'home')
+
+/**
+ * Screens: the main screen and Settings (#settings). Opening Settings adds a
+ * history entry, so the phone's back button returns to the main screen.
+ */
+function useView() {
+  const [view, setView] = useState<View>(viewFromUrl)
+  const homeScroll = useRef(0)
+
+  useEffect(() => {
+    const onPop = () => setView(viewFromUrl())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  // Settings opens at the top; the main screen comes back where it was.
+  useEffect(() => {
+    window.scrollTo(0, view === 'home' ? homeScroll.current : 0)
+  }, [view])
+
+  const navigate = useCallback((to: View) => {
+    if (to === viewFromUrl()) return
+    if (to === 'settings') {
+      homeScroll.current = window.scrollY
+      history.pushState({ lullaboo: 'settings' }, '', SETTINGS_HASH)
+      setView('settings')
+    } else if ((history.state as { lullaboo?: string } | null)?.lullaboo === 'settings') {
+      history.back() // popstate switches the view
+    } else {
+      // Opened straight on #settings: there's no entry to go back to.
+      history.replaceState(null, '', location.pathname + location.search)
+      setView('home')
+    }
+  }, [])
+
+  return [view, navigate] as const
+}
+
 export default function App() {
+  const [theme, setTheme] = useTheme()
+  const [view, navigate] = useView()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  const menuButton = <MenuButton open={menuOpen} onClick={() => setMenuOpen(true)} />
+
   const [tab, setTab] = useState<Tab>(loadTab)
   useEffect(() => {
     try {
@@ -41,51 +90,75 @@ export default function App() {
 
   return (
     <>
-      <NightSky tint={activeSound?.colors ?? null} dimmed={state.status === 'fading'} />
+      <NightSky tint={activeSound?.colors ?? null} dimmed={state.status === 'fading'} theme={theme} />
+      <MenuDrawer
+        open={menuOpen}
+        view={view}
+        onClose={closeMenu}
+        onNavigate={(to) => {
+          setMenuOpen(false)
+          navigate(to)
+        }}
+      />
 
       <main className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col gap-4 px-4 pt-[max(1.75rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-w-lg">
-        <header className="animate-fade-in px-1 pt-2 pb-1">
-          <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.2em] text-pink-200/70 uppercase">
-            <Sparkles className="h-3.5 w-3.5" strokeWidth={2.4} />
-            {greeting()}
-          </p>
-          <h1 className="text-gradient mt-1 text-[2.6rem] leading-none font-black tracking-tight">
-            Lullaboo
-          </h1>
-          <p className="mt-1.5 text-sm font-semibold text-white/50">Sweet dreams, little one</p>
-        </header>
+        {view === 'settings' && (
+          <SettingsScreen
+            theme={theme}
+            onThemeChange={setTheme}
+            onBack={() => navigate('home')}
+            menuButton={menuButton}
+          />
+        )}
 
-        <NowPlaying
-          state={state}
-          now={now}
-          onFadeOut={() => engine.fadeOut()}
-          onStopNow={() => engine.stopNow()}
-          onPlay={() => engine.replay()}
-          onAutostartChange={(on) => engine.setAutostart(on)}
-          onToggleFavorite={(id) => engine.toggleFavorite(id)}
-        />
+        {/* Kept mounted (hidden) while in Settings so it keeps its state. */}
+        <div hidden={view !== 'home'} className="flex flex-1 flex-col gap-4">
+          <header className="animate-fade-in flex items-start justify-between gap-3 px-1 pt-2 pb-1">
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-xs font-bold tracking-[0.2em] text-accent/80 uppercase">
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={2.4} />
+                {greeting()}
+              </p>
+              <h1 className="text-gradient mt-1 text-[2.6rem] leading-none font-black tracking-tight">Lullaboo</h1>
+              <p className="mt-1.5 text-sm font-semibold text-ink/50">Sweet dreams, little one</p>
+            </div>
+            {menuButton}
+          </header>
 
-        <GridTabs value={tab} onChange={setTab} playingIn={activeSound ? kindOf(activeSound) : null} />
-        <SoundGrid
-          key={tab} // fresh grid (collapsed, entrance animation) per tab
-          kind={tab}
-          state={state}
-          activeSound={activeSound}
-          onSelect={(id) => void engine.play(id)}
-        />
+          <NowPlaying
+            state={state}
+            now={now}
+            onFadeOut={() => engine.fadeOut()}
+            onStopNow={() => engine.stopNow()}
+            onPlay={() => engine.replay()}
+            onAutostartChange={(on) => engine.setAutostart(on)}
+            onToggleFavorite={(id) => engine.toggleFavorite(id)}
+          />
 
-        <TimerPicker value={state.timerMinutes} onChange={(m) => engine.setTimerMinutes(m)} />
-        <SoundControls
-          sound={controlled}
-          playing={Boolean(activeSound)}
-          values={controlled ? tweaksFor(state.tweaks, controlled.id) : [0, 0]}
-          onChange={(index, value) => controlled && engine.setTweak(controlled.id, index, value)}
-          onReset={() => controlled && engine.resetTweaks(controlled.id)}
-        />
+          <GridTabs value={tab} onChange={setTab} playingIn={activeSound ? kindOf(activeSound) : null} />
+          <SoundGrid
+            key={tab} // fresh grid (collapsed, entrance animation) per tab
+            kind={tab}
+            state={state}
+            activeSound={activeSound}
+            onSelect={(id) => engine.toggle(id)}
+          />
 
-        <footer className="mt-auto pt-2 text-center text-[11px] font-semibold text-white/30">
-          Works offline · Sounds are generated on your device
-        </footer>
+          <TimerPicker value={state.timerMinutes} onChange={(m) => engine.setTimerMinutes(m)} />
+          <SoundControls
+            sound={controlled}
+            playing={Boolean(activeSound)}
+            previewing={state.previewing}
+            onInteractStart={() => engine.unlock()}
+            values={controlled ? tweaksFor(state.tweaks, controlled.id) : [0, 0]}
+            onChange={(index, value) => controlled && engine.setTweak(controlled.id, index, value)}
+            onReset={() => controlled && engine.resetTweaks(controlled.id)}
+          />
+
+          <footer className="mt-auto pt-2 text-center text-[11px] font-semibold text-ink/30">
+            Works offline · Sounds are generated on your device
+          </footer>
+        </div>
       </main>
     </>
   )
