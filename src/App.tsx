@@ -1,5 +1,6 @@
-import { Sparkles } from 'lucide-react'
+import { AlarmClockCheck, AlarmClockOff, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AUTOSTART_AFTER_MS } from './audio/autostart'
 import { engine, tweaksFor } from './audio/engine'
 import { kindOf, SOUNDS_BY_ID, type Tab } from './audio/sounds'
 import { GridTabs } from './components/GridTabs'
@@ -10,6 +11,7 @@ import { SoundControls } from './components/SoundControls'
 import { SettingsScreen } from './components/SettingsScreen'
 import { SoundGrid } from './components/SoundGrid'
 import { TimerPicker } from './components/TimerPicker'
+import { Toast, type ToastMessage } from './components/Toast'
 import { useEngine } from './hooks/useEngine'
 import { useNow } from './hooks/useNow'
 import { greeting } from './lib/format'
@@ -72,6 +74,8 @@ export default function App() {
   const closeMenu = useCallback(() => setMenuOpen(false), [])
   const menuButton = <MenuButton open={menuOpen} onClick={() => setMenuOpen(true)} />
 
+  const [toast, setToast] = useState<ToastMessage | null>(null)
+
   const [tab, setTab] = useState<Tab>(loadTab)
   useEffect(() => {
     try {
@@ -87,6 +91,23 @@ export default function App() {
   // The controls shape the playing sound, or the one Play will start next.
   const nextId = state.pendingStart ?? state.lastSoundId
   const controlled = activeSound ?? (nextId ? SOUNDS_BY_ID[nextId] : null)
+
+  /** Autostart toggled on the main screen: explain what just changed. */
+  const toggleAutostartWithToast = (on: boolean) => {
+    engine.setAutostart(on)
+    const name = state.lastSoundId ? SOUNDS_BY_ID[state.lastSoundId].name : null
+    const minutes = AUTOSTART_AFTER_MS / 60_000
+    setToast({
+      id: Date.now(),
+      Icon: on ? AlarmClockCheck : AlarmClockOff,
+      title: on ? 'Autostart is on' : 'Autostart is off',
+      body: on
+        ? name
+          ? `${name} will start by itself when you open Lullaboo after ${minutes}+ minutes away.`
+          : `Play any sound once — it will then start by itself when you open Lullaboo after ${minutes}+ minutes away.`
+        : 'Lullaboo will stay quiet when opened. Tap a sound to start it.',
+    })
+  }
 
   return (
     <>
@@ -106,6 +127,9 @@ export default function App() {
           <SettingsScreen
             theme={theme}
             onThemeChange={setTheme}
+            autostart={state.autostart}
+            lastSoundId={state.lastSoundId}
+            onAutostartChange={(on) => engine.setAutostart(on)}
             onBack={() => navigate('home')}
             menuButton={menuButton}
           />
@@ -131,7 +155,7 @@ export default function App() {
             onFadeOut={() => engine.fadeOut()}
             onStopNow={() => engine.stopNow()}
             onPlay={() => engine.replay()}
-            onAutostartChange={(on) => engine.setAutostart(on)}
+            onAutostartChange={toggleAutostartWithToast}
             onToggleFavorite={(id) => engine.toggleFavorite(id)}
           />
 
@@ -160,6 +184,8 @@ export default function App() {
           </footer>
         </div>
       </main>
+
+      <Toast message={toast} />
     </>
   )
 }

@@ -1,11 +1,16 @@
-import { ArrowLeft, Check, Contrast, Moon, Palette, Sun, type LucideIcon } from 'lucide-react'
+import { AlarmClockCheck, ArrowLeft, Check, Contrast, Moon, Palette, Sun, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { NO_AUTOSTART_ATTR } from '../audio/autostart'
+import { AUTOSTART_AFTER_MS, NO_AUTOSTART_ATTR } from '../audio/autostart'
+import { SOUNDS_BY_ID, type SoundId } from '../audio/sounds'
 import type { Theme } from '../lib/theme'
 
 interface Props {
   theme: Theme
   onThemeChange: (theme: Theme) => void
+  autostart: boolean
+  /** The sound autostart would play (the last one used), if any. */
+  lastSoundId: SoundId | null
+  onAutostartChange: (on: boolean) => void
   onBack: () => void
   /** The hamburger button, shown at the top right like on the main screen. */
   menuButton: ReactNode
@@ -44,7 +49,18 @@ const OPTIONS: ThemeOption[] = [
   },
 ]
 
-export function SettingsScreen({ theme, onThemeChange, onBack, menuButton }: Props) {
+export function SettingsScreen({
+  theme,
+  onThemeChange,
+  autostart,
+  lastSoundId,
+  onAutostartChange,
+  onBack,
+  menuButton,
+}: Props) {
+  const minutes = AUTOSTART_AFTER_MS / 60_000
+  const lastName = lastSoundId ? SOUNDS_BY_ID[lastSoundId].name : null
+
   return (
     <div className="animate-fade-in flex flex-col gap-4" {...{ [NO_AUTOSTART_ATTR]: '' }}>
       <header className="flex items-center gap-3 px-1 pt-2 pb-1">
@@ -118,6 +134,54 @@ export function SettingsScreen({ theme, onThemeChange, onBack, menuButton }: Pro
             )
           })}
         </div>
+      </section>
+
+      <section className="glass rounded-[2rem] p-5" aria-labelledby="autostart-heading">
+        <h2 id="autostart-heading" className="mb-1 flex items-center gap-2 text-[15px] font-extrabold">
+          <span className="grid h-7 w-7 place-items-center rounded-full bg-gradient-to-br from-pink-200 to-sky-200">
+            <AlarmClockCheck className="h-3.5 w-3.5 text-night-900" strokeWidth={2.6} />
+          </span>
+          Autostart
+        </h2>
+        <p className="mb-4 text-xs font-semibold text-ink/50">
+          Start the last sound by itself when Lullaboo is opened. Saved on this device.
+        </p>
+
+        <label
+          className={`flex cursor-pointer items-center gap-3.5 rounded-2xl border p-3 transition-all duration-300 active:scale-[0.98] ${
+            autostart ? 'border-ink/40 bg-ink/[0.08]' : 'border-ink/10 hover:bg-ink/[0.05]'
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={autostart}
+            onChange={(e) => onAutostartChange(e.target.checked)}
+            aria-describedby="autostart-how"
+            className="peer sr-only"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block font-extrabold text-ink">Autostart on startup</span>
+            <span className="block text-xs leading-snug font-semibold text-ink/55">
+              {lastName ? `Will play ${lastName}` : 'Play any sound once to choose what starts'}
+            </span>
+          </span>
+          <span
+            aria-hidden
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-[7px] border border-ink/30 transition-all duration-300 peer-checked:border-transparent peer-checked:bg-gradient-to-br peer-checked:from-pink-200 peer-checked:to-sky-200 peer-focus-visible:ring-2 peer-focus-visible:ring-violet-300 peer-checked:[&>svg]:scale-100 peer-checked:[&>svg]:opacity-100"
+          >
+            <Check className="h-3.5 w-3.5 scale-50 text-night-900 opacity-0 transition-all duration-300" strokeWidth={3.5} />
+          </span>
+        </label>
+
+        <ul id="autostart-how" className="mt-4 flex list-disc flex-col gap-1.5 pl-5 text-xs leading-snug font-semibold text-ink/60">
+          <li>Plays the sound you used last, with its timer and sound settings.</li>
+          <li>
+            Kicks in when you open Lullaboo, or come back to it, after at least {minutes} minutes away, so it won't
+            restart a sound you just stopped.
+          </li>
+          <li>If your browser blocks sound until you tap, the sound waits as “Ready” and starts on your first tap.</li>
+          <li>You can also switch it on or off with the Autostart checkbox on the main screen.</li>
+        </ul>
       </section>
     </div>
   )
