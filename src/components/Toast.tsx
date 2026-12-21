@@ -41,7 +41,7 @@ export function Toast({ message }: { message: ToastMessage | null }) {
           type="button"
           onClick={close}
           aria-label={`${message.title}. ${message.body ?? ''} Tap to dismiss.`}
-          className="glass flex w-full max-w-md items-start gap-3 rounded-2xl px-4 py-3 text-left sm:max-w-lg"
+          className="flex w-full max-w-md items-start gap-3 rounded-2xl border border-ink/15 bg-surface px-4 py-3 text-left shadow-[0_14px_36px_-10px_rgb(0_0_0/0.55)] sm:max-w-lg"
         >
           {Icon && (
             <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gradient-to-br from-pink-200 to-sky-200">
