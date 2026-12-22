@@ -258,12 +258,19 @@ export const songLoopSamples = (spec: SongSpec) => {
   return (sr: number) => Math.round((beats * 60 * sr) / spec.bpm)
 }
 
-/** Render the melody with one instrument (mono). `shiftBeats` rotates it around the loop (rounds). */
-export function playMelody(song: Song, voice: Voice, shiftBeats = 0) {
+/** Write a melody `octaves` higher or lower, e.g. for a second verse. */
+export const shiftOctaves = (src: string, octaves: number) =>
+  src.replace(/\b([A-G][#b]?)(\d)/g, (_, note: string, oct: string) => `${note}${Number(oct) + octaves}`)
+
+/** Write a melody `times` over in a row. */
+export const repeat = (src: string, times: number) => Array.from({ length: times }, () => src).join(' | ')
+
+/** Render the melody with one instrument (mono). Notes past the loop end wrap to its start. */
+export function playMelody(song: Song, voice: Voice, notes = song.notes) {
   const out = new Float32Array(song.total)
   const loopBeats = song.loopLen / song.samplesPerBeat
-  for (const n of song.notes) {
-    const beat = (n.beat + shiftBeats) % loopBeats
+  for (const n of notes) {
+    const beat = n.beat % loopBeats
     const at = Math.round(beat * song.samplesPerBeat)
     const seconds = (n.beats * song.samplesPerBeat) / song.sr
     // A touch of phrasing: downbeat-ish notes a little stronger, with slight random life.
@@ -489,14 +496,22 @@ export const echo =
     return [echoes(dry, song.sr, [0.43, 0.86]), echoes(dry, song.sr, [0.57, 1.14])]
   }
 
-/** The other voices of a round, each entering `offsetBeats` later, on their own instrument and side. */
-export const round =
-  (offsetBeats: number, voices: { voice: Voice; pan: number }[]): Part =>
-  (song) => {
+/**
+ * The other voices of a round, on their own instrument and side. Each voice
+ * enters at `enter` beats and sings the `theme` `times` over, so the round
+ * builds up voice by voice and thins out again, like singers finishing in turn.
+ */
+export const round = (theme: string, voices: { voice: Voice; pan: number; enter: number; times: number }[]): Part => {
+  const { notes, beats } = parseMelody(theme)
+  return (song) => {
     const out = stereo(song.total)
-    voices.forEach(({ voice, pan: p }, k) => addInto(out, pan(playMelody(song, voice, offsetBeats * (k + 1)), p)))
+    for (const { voice, pan: p, enter, times } of voices) {
+      const sung = Array.from({ length: times }, (_, k) => notes.map((n) => ({ ...n, beat: n.beat + enter + k * beats }))).flat()
+      addInto(out, pan(playMelody(song, voice, sung), p))
+    }
     return out
   }
+}
 
 /** A gentle river under the boat. */
 export const river: Part = (song) => {

@@ -25,6 +25,19 @@ interface SongDef {
 }
 
 const v = (instrument: m.Instrument, transpose = 0): m.Voice => ({ instrument, transpose })
+const { repeat, shiftOctaves } = m
+
+const JACOB = `C4 D4 E4 C4 | C4 D4 E4 C4 | E4 F4 G4-2 | E4 F4 G4-2 |
+  G4-.5 A4-.5 G4-.5 F4-.5 E4 C4 | G4-.5 A4-.5 G4-.5 F4-.5 E4 C4 | C4 G3 C4-2 | C4 G3 C4-2`
+
+// Short songs get a second verse, an octave lower.
+const LAMB = `E4 D4 C4 D4 | E4 E4 E4-2 | D4 D4 D4-2 | E4 G4 G4-2 |
+  E4 D4 C4 D4 | E4 E4 E4 E4 | D4 D4 E4 D4 | C4-4`
+const LAMB_CHORDS = 'C-4 | C-4 | G-4 | C-4 | C-4 | C-4 | G-4 | C-4'
+
+const BOAT = `C4-1.5 C4-1.5 | C4 D4-.5 E4-1.5 | E4 D4-.5 E4 F4-.5 | G4-3 |
+  C5-.5 C5-.5 C5-.5 G4-.5 G4-.5 G4-.5 | E4-.5 E4-.5 E4-.5 C4-.5 C4-.5 C4-.5 | G4 F4-.5 E4 D4-.5 | C4-3`
+const BOAT_CHORDS = 'C-3 | C-3 | C-3 | C-3 | C-3 | C-3 | G7-3 | C-3'
 
 function song(d: SongDef): SoundDef {
   return {
@@ -65,9 +78,9 @@ export const SONGS: SoundDef[] = [
     about: 'Pick the instrument, and let other voices join in one by one to sing it as a round.',
     spec: {
       bpm: 84,
-      melody: `C4 D4 E4 C4 | C4 D4 E4 C4 | E4 F4 G4-2 | E4 F4 G4-2 |
-        G4-.5 A4-.5 G4-.5 F4-.5 E4 C4 | G4-.5 A4-.5 G4-.5 F4-.5 E4 C4 | C4 G3 C4-2 | C4 G3 C4-2`,
-      chords: 'C-32',
+      // The lead sings the whole song four times (what one singer sings in a round), then breathes.
+      melody: `${repeat(JACOB, 4)} | r-4`,
+      chords: 'C-132',
     },
     a: ['Music box', v(m.musicBox, 12)],
     b: ['Flute', v(m.flute, 12)],
@@ -75,13 +88,13 @@ export const SONGS: SoundDef[] = [
       label: 'Round',
       low: 'Solo',
       high: 'Full round',
-      // The loop is the whole melody, so the round keeps going forever.
-      part: m.round(8, [
-        { voice: v(m.harp), pan: -0.6 },
-        { voice: v(m.marimba, 12), pan: 0.6 },
-        { voice: v(m.piano), pan: 0 },
+      // Voices join every two bars and finish in turn: 1, 2, 3, 4 voices, then 3, 2, 1.
+      part: m.round(JACOB, [
+        { voice: v(m.harp), pan: -0.6, enter: 8, times: 3 },
+        { voice: v(m.marimba, 12), pan: 0.6, enter: 16, times: 2 },
+        { voice: v(m.piano), pan: 0, enter: 24, times: 1 },
       ]),
-      level: 1.2,
+      level: 0.85,
     },
   }),
   song({
@@ -193,9 +206,8 @@ export const SONGS: SoundDef[] = [
     about: 'Mary Had a Little Lamb. Pick the instrument, and add a soft plucked bass.',
     spec: {
       bpm: 88,
-      melody: `E4 D4 C4 D4 | E4 E4 E4-2 | D4 D4 D4-2 | E4 G4 G4-2 |
-        E4 D4 C4 D4 | E4 E4 E4 E4 | D4 D4 E4 D4 | C4-4 | r-4`,
-      chords: 'C-4 | C-4 | G-4 | C-4 | C-4 | C-4 | G-4 | C-4 | C-4',
+      melody: `${LAMB} | ${shiftOctaves(LAMB, -1)} | r-4`,
+      chords: `${LAMB_CHORDS} | ${LAMB_CHORDS} | C-4`,
     },
     a: ['Marimba', v(m.marimba, 12)],
     b: ['Music box', v(m.musicBox, 12)],
@@ -210,9 +222,8 @@ export const SONGS: SoundDef[] = [
     about: 'Pick the instrument, and float along on the sound of a gentle river.',
     spec: {
       bpm: 80,
-      melody: `C4-1.5 C4-1.5 | C4 D4-.5 E4-1.5 | E4 D4-.5 E4 F4-.5 | G4-3 |
-        C5-.5 C5-.5 C5-.5 G4-.5 G4-.5 G4-.5 | E4-.5 E4-.5 E4-.5 C4-.5 C4-.5 C4-.5 | G4 F4-.5 E4 D4-.5 | C4-3 | r-3`,
-      chords: 'C-3 | C-3 | C-3 | C-3 | C-3 | C-3 | G7-3 | C-3 | C-3',
+      melody: `${BOAT} | ${shiftOctaves(BOAT, -1)} | r-3`,
+      chords: `${BOAT_CHORDS} | ${BOAT_CHORDS} | C-3`,
     },
     a: ['Harp', v(m.harp, 12)],
     b: ['Marimba', v(m.marimba, 12)],
